@@ -50,9 +50,12 @@ internal static class JavaCacheUiTests
                 && Find<TextBlock>(first, "JavaStatus").Text.Contains("上次检测"), "A fresh launcher restores its Java dropdown and automatic selection without another scan");
             var instanceState = store.Load(); var card = new InstanceCard(Find<ListBox>(first, "InstanceList").Items.Cast<InstanceCard>().Single().Instance, instanceState.For("Sample"));
             var dialog = new InstanceWindow(first, card, instanceState, () => store.Save(instanceState)) { Left = -16000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
-            dialog.Show(); dialog.UpdateLayout();
+            dialog.Show(); dialog.Page.SelectSection(1); dialog.UpdateLayout();
+            Children<CheckBox>(dialog).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = true;
             Children<InstanceSettingRow>(dialog).Single(row => row.Name == "InstanceJavaSetting").Expanded = true; dialog.UpdateLayout();
-            check(Children<ComboBox>(dialog).Single(box => box.Name == "InstanceJavaBox").Items.Count == 3 && scans == 1 && !card.Preferences.HasIndependentSettings,
+            var javaChoices = Children<ComboBox>(dialog).Single(box => box.Name == "InstanceJavaBox").Items.Count;
+            Children<CheckBox>(dialog).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = false;
+            check(javaChoices == 3 && scans == 1 && !card.Preferences.HasIndependentSettings,
                 "Instance settings reuse the same saved Java list while retaining global inheritance"); dialog.Close();
         }
         finally { first.Close(); }
@@ -61,7 +64,7 @@ internal static class JavaCacheUiTests
         var recovered = Window(owner, store, new JavaRuntimeCache(store.DirectoryPath, Discover));
         try
         {
-            recovered.Show(); Find<RadioButton>(recovered, "NavSettings").IsChecked = true; recovered.UpdateLayout();
+            recovered.Show(); Find<RadioButton>(recovered, "NavSettings").IsChecked = true; recovered.SelectSettingsSection(1); recovered.UpdateLayout();
             Find<ComboBox>(recovered, "JavaBox").BringIntoView(); recovered.UpdateLayout();
             await Wait(() => scans == 2);
             check(!Find<Button>(recovered, "DetectJavaButton").IsEnabled && Find<TextBlock>(recovered, "JavaStatus").Text.Contains("未找到该路径的 Java：" + oldPath)
@@ -78,7 +81,7 @@ internal static class JavaCacheUiTests
             var instanceState = store.Load(); var prefs = instanceState.For("Sample"); prefs.JavaPath = oldPath; prefs.MemoryMb = 1024; store.Save(instanceState);
             var card = new InstanceCard(Find<ListBox>(recovered, "InstanceList").Items.Cast<InstanceCard>().Single().Instance, prefs);
             var dialog = new InstanceWindow(recovered, card, instanceState, () => store.Save(instanceState)) { Left = -16000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
-            dialog.Show(); dialog.UpdateLayout();
+            dialog.Show(); dialog.Page.SelectSection(1); dialog.UpdateLayout();
             Children<InstanceSettingRow>(dialog).Single(row => row.Name == "InstanceJavaSetting").Expanded = true; dialog.UpdateLayout(); await Wait(() => Children<TextBlock>(dialog).Single(label => label.Name == "InstanceJavaStatus").Text.Contains("此实例已改为自动选择"));
             check(store.Load().For("Sample") is { JavaPath: "", MemoryMb: 1024, HasIndependentSettings: true } && store.Load().JavaPath == "",
                 "A missing independent Java recovers within its own instance without losing the independent memory setting"); dialog.Close();

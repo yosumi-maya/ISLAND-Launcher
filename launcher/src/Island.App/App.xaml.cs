@@ -28,7 +28,32 @@ public partial class App : Application
             else MessageWindow.Inform(Windows.OfType<Window>().FirstOrDefault(w => w.IsActive), args.Exception.Message);
             args.Handled = true;
         };
-        var window = new MainWindow(new LauncherStore(dataPath));
+        var store = new LauncherStore(dataPath);
+        string? copyAccent = null;
+        if (capturePath is null)
+        {
+            var session = new LauncherSession(store.DirectoryPath, checkPreviousBuild: dataPath is null);
+            Exit += (_, _) => session.Dispose();
+            if (session.IsDuplicate)
+            {
+                // Closing the startup dialog must not shut down the process before MainWindow exists.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var settings = store.Load();
+                ThemeManager.Apply(settings.ThemeColor, dark: settings.Appearance.DarkTheme);
+                var prompt = new MessageWindow(null, "岛屿启动器已在运行",
+                    "要再打开一个窗口吗？副本会使用临时主题色，与原窗口共用账号、实例和设置。",
+                    "启动副本", confirmation: true) { ShowInTaskbar = true };
+                if (prompt.ShowDialog() != true)
+                {
+                    Shutdown();
+                    return;
+                }
+                copyAccent = session.ReserveColor(settings.ThemeColor);
+            }
+        }
+        var window = new MainWindow(store, copyAccent: copyAccent);
+        MainWindow = window;
+        ShutdownMode = ShutdownMode.OnLastWindowClose;
         if (capturePath is not null)
         {
             window.Left = -16000; window.Top = 0; window.WindowStartupLocation = WindowStartupLocation.Manual; window.ShowInTaskbar = false;
@@ -41,8 +66,7 @@ public partial class App : Application
                     if (presetIndex >= 0)
                     {
                         if (dataPath is null || presetIndex + 1 >= e.Args.Length) throw new ArgumentException("预设截图需要独立 --data-dir 和预设颜色。");
-                        var buttons = new[] { "ThemePresetButtons", "AppearanceModeButtons" }
-                            .SelectMany(name => ((WrapPanel)window.FindName(name)).Children.OfType<Button>());
+                        var buttons = ((WrapPanel)window.FindName("ThemePresetButtons")).Children.OfType<Button>();
                         var preset = buttons.Single(button => string.Equals(button.Tag as string, e.Args[presetIndex + 1], StringComparison.OrdinalIgnoreCase));
                         preset.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                         await Task.Delay(180);

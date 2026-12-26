@@ -11,12 +11,21 @@ internal static class DesignPolishUiTests
 {
     private static T Find<T>(FrameworkElement root, string name) => (T)root.FindName(name);
     private static Color ColorOf(ResourceDictionary resources, string key) => ((SolidColorBrush)resources[key]).Color;
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T typed) yield return typed;
+            foreach (var descendant in Descendants<T>(child)) yield return descendant;
+        }
+    }
     public static async Task RunAsync(Window owner, string root, Action<bool, string> check, Action<Window, string> capture)
     {
         check(Math.Abs(ThemeManager.Contrast(Colors.Black, Colors.White) - 21) < .001, "Theme contrast calculation matches the canonical black and white reference");
         foreach (var preset in AppearancePresets.All)
         {
-            var resources = new ResourceDictionary(); ThemeManager.Apply(preset.Color, resources, preset.Dark);
+            var resources = new ResourceDictionary(); ThemeManager.Apply(preset.Color, resources);
             var pairs = new[] { ("Ink", "Surface"), ("Muted", "Surface"), ("Muted", "WindowBackground"), ("AccentInk", "AccentSoft"), ("AccentSelectionInk", "AccentSelection"), ("OnAccent", "Accent"),
                 ("OnPrimaryHover", "PrimaryHover"), ("OnPrimaryPressed", "PrimaryPressed"), ("HeroText", "HeroSurface"), ("HeroMuted", "HeroSurface"), ("NoticeInk", "NoticeBackground") };
             var failed = pairs.Where(pair => ThemeManager.Contrast(ColorOf(resources, pair.Item1), ColorOf(resources, pair.Item2)) < 4.49).ToArray();
@@ -68,18 +77,23 @@ internal static class DesignPolishUiTests
             var neutralKeys = new[] { "WindowBackground", "SidebarBackground", "ContentBackground", "Surface", "SelectionBackground", "HoverBackground", "Focus", "StatusAccent" };
             var neutralColors = neutralKeys.Select(key => ColorOf(Application.Current.Resources, key)).ToArray();
             check(neutralColors[0] == Colors.White && neutralColors[1] == (Color)ColorConverter.ConvertFromString("#F3F4F6") && neutralColors[1] == neutralColors[2]
-                && ColorOf(Application.Current.Resources, "HeroBackground") == (Color)ColorConverter.ConvertFromString("#ECF3F1"),
+                && ColorOf(Application.Current.Resources, "HeroBackground") == ThemeManager.Mix((Color)ColorConverter.ConvertFromString(AppearanceSettings.DefaultColor), Colors.White, .91),
                 "Default window, panels and current-instance card use the reference screenshot colors");
             capture(window, "Design-Reference-Default");
 
-            foreach (var (name, color) in new[] { ("Forest", "#32634D"), ("Rose", "#AD526E"), ("Night", "#5DAF98") })
+            foreach (var (name, color) in new[] { ("Purple", "#9333EA"), ("Cyan", "#06B6D4"), ("Pink", "#EC4899"), ("Night", "#22C55E") })
             {
                 Find<RadioButton>(window, "NavSettings").IsChecked = true;
                 var dark = name == "Night";
                 var accentBefore = ColorOf(Application.Current.Resources, "AccentSelection");
                 var heroBefore = ColorOf(Application.Current.Resources, "HeroBackground");
-                var button = Find<WrapPanel>(window, dark ? "AppearanceModeButtons" : "ThemePresetButtons").Children.OfType<Button>().Single(item => item.Tag as string == color);
+                var button = Find<WrapPanel>(window, "ThemePresetButtons").Children.OfType<Button>().Single(item => item.Tag as string == color);
+                Find<CheckBox>(window, "DarkThemeBox").IsChecked = dark;
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(220);
+                var focusColor = ColorOf(Application.Current.Resources, "KeyboardFocus");
+                check(new[] { "SidebarBackground", "ContentBackground", "Surface" }.All(key =>
+                    ThemeManager.Contrast(focusColor, ColorOf(Application.Current.Resources, key)) >= 3),
+                    "Keyboard outline contrasts with unfocused surfaces: " + name);
                 check(store.Load().Appearance.DarkTheme == dark && AppearanceRenderer.Current.DarkTheme == dark
                     && ((AppearancePreview)Find<ContentControl>(window, "AppearancePreviewHost").Content).RenderContext.Current.DarkTheme == dark
                     && ((SolidColorBrush)Find<Button>(window, "LaunchButton").Background).Color == ColorOf(Application.Current.Resources, "Accent"),
@@ -111,6 +125,22 @@ internal static class DesignPolishUiTests
                     Find<RadioButton>(window, "NavDownloads").IsChecked = true;
                     var center = Find<DownloadCenter>(window, "DownloadCenterView"); Find<RadioButton>(center, "PacksTab").IsChecked = true;
                     await center.SearchAsync(0); window.UpdateLayout(); await Task.Delay(120);
+                    var catalog = Find<ListBox>(center, "PackResults");
+                    var selected = (ListBoxItem)catalog.ItemContainerGenerator.ContainerFromItem(catalog.SelectedItem);
+                    var unselected = (ListBoxItem)catalog.ItemContainerGenerator.ContainerFromIndex(1);
+                    var baseRow = (MaterialBorder)unselected.Template.FindName("Row", unselected);
+                    var selection = (Border)selected.Template.FindName("SelectionSurface", selected);
+                    var tag = Descendants<Border>(selected).First(border => border.Name == "CatalogTag");
+                    var artwork = Descendants<PackArtwork>(selected).Single();
+                    var palette = Application.Current.Resources;
+                    var line = (Color)palette["CatalogLineColor"];
+                    check(((SolidColorBrush)baseRow.BorderBrush).Color == line && ((SolidColorBrush)Find<TextBox>(center, "PackQuery").BorderBrush).Color == line
+                        && ((SolidColorBrush)selection.Background).Color == ColorOf(palette, "AccentSoft")
+                        && ((SolidColorBrush)tag.Background).Color == ColorOf(palette, "AccentSelection")
+                        && ((SolidColorBrush)((TextBlock)tag.Child).Foreground).Color == ColorOf(palette, "AccentSelectionInk")
+                        && ((SolidColorBrush)artwork.Background).Color == ColorOf(palette, "AccentSelection")
+                        && ((SolidColorBrush)Find<Button>(center, "SearchButton").Background).Color == ColorOf(palette, "Accent"),
+                        $"Download controls, rows, tags and fallback artwork use the same theme at {(int)size.Item1}px: {name}");
                     capture(window, "Design-" + name + "-Downloads-" + (int)size.Item1);
                 }
             }
@@ -118,8 +148,12 @@ internal static class DesignPolishUiTests
             modal.Show(); modal.UpdateLayout(); capture(modal, "Design-Night-Dialog");
             check(ThemeManager.Contrast(((SolidColorBrush)modal.Foreground).Color, ((SolidColorBrush)((Border)modal.Content).Background).Color) >= 4.5,
                 "Dialogs inherit readable dark-theme foreground and background"); modal.Close();
-            check(Find<Button>(window, "LaunchButton").Template.FindName("KeyboardRing", Find<Button>(window, "LaunchButton")) is null,
-                "Primary buttons no longer add an outer keyboard focus frame");
+            var focusStyle = (Style)window.FindResource("KeyboardFocusVisual");
+            check(ReferenceEquals(Find<Button>(window, "LaunchButton").FocusVisualStyle, focusStyle)
+                && ReferenceEquals(Find<RadioButton>(window, "NavLibrary").FocusVisualStyle, focusStyle)
+                && ReferenceEquals(Find<TextBox>(window, "SearchBox").FocusVisualStyle, focusStyle)
+                && ReferenceEquals(Find<CheckBox>(window, "HideSidebarDollBox").FocusVisualStyle, focusStyle),
+                "Primary actions, sidebar items, text entry and checkboxes share a keyboard focus outline");
         }
         finally { await Find<DownloadCenter>(window, "DownloadCenterView").ShutdownAsync(); window.Close(); }
         var reopened = new MainWindow(store, javaRuntimes: cache, downloadService: new DownloadCenterUiTests.Service())

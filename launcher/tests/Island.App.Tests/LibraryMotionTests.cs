@@ -21,6 +21,27 @@ internal static class LibraryMotionTests
     {
         T Find<T>(string name) => (T)window.FindName(name);
         var initial = store.Load().Appearance;
+        var nav = Find<RadioButton>("NavSettings");
+        window.UpdateLayout();
+        var surface = (Border)nav.Template.FindName("B", nav);
+        var original = ControlMotion.GetFill(surface);
+        var red = new SolidColorBrush(Colors.Red);
+        red.Freeze();
+        ControlMotion.SetFill(surface, red);
+        check(!SystemParameters.ClientAreaAnimation || ((SolidColorBrush)surface.Background).HasAnimatedProperties,
+            "Navigation animates a private brush without modifying the resource");
+        ControlMotion.SetFill(surface, Brushes.Blue);
+        await Task.Delay(190);
+        check(((SolidColorBrush)surface.Background).Color == Colors.Blue && red.Color == Colors.Red,
+            "Interrupted navigation color transitions settle on the latest color");
+        surface.ClearValue(ControlMotion.FillProperty);
+        await Task.Delay(190);
+        check(Equals(ControlMotion.GetFill(surface), original), "Clearing the test override restores template resources");
+        window.ShowSettingsFeedback("First");
+        window.ShowSettingsFeedback("Second");
+        await Task.Delay(220);
+        check(window.SettingsToastText.Text == "Second" && window.SettingsToast.Opacity == 1, "Repeated notices reveal the latest text");
+
         var continueButton = Find<Button>("ContinueButton"); var add = Find<Button>("AddInstanceButton");
         check(ReferenceEquals(continueButton.Style, add.Style) && continueButton.Padding == add.Padding && continueButton.FontSize == add.FontSize
             && ((SolidColorBrush)continueButton.Background).Color == ((SolidColorBrush)add.Background).Color,
@@ -43,7 +64,7 @@ internal static class LibraryMotionTests
             "Approach mode persists immediately, reclaims the footer row and makes the hidden bar click-through");
         host.TrackPointer(new Point(library.ActualWidth / 2, library.ActualHeight - 20), library.RenderSize);
         await Task.Delay(75);
-        check(host.IsRevealed && host.SlideOffset is > 0 and < 84 && bar.Opacity is > 0 and < 1, "Approaching the bottom starts a real upward slide and fade transition");
+        check(host.IsRevealed && host.SlideOffset > 0 && host.SlideOffset < host.Height && bar.Opacity is > 0 and < 1, "Approaching the bottom starts a real upward slide and fade transition");
         capture(window, "LaunchBar-Revealing"); await Task.Delay(230);
         check(Math.Abs(host.SlideOffset) < .01 && bar.Opacity > .99 && bar.IsHitTestVisible, "The revealed launch bar is fully visible and interactive");
         capture(window, "LaunchBar-Revealed");
@@ -63,6 +84,9 @@ internal static class LibraryMotionTests
         check(transforms.Children.OfType<ScaleTransform>().Single().ScaleX > 1 && transforms.Children.OfType<TranslateTransform>().Single().Y < 0
             && transforms.Children.OfType<RotateTransform>().Single().Angle > .1 && card.Effect is not null && card.CacheMode is BitmapCache && ReferenceEquals(list.SelectedItem, selected),
             "Hover lifts and softly turns the card toward the pointer without changing selection");
+        var viewport = Children<ScrollContentPresenter>(list).First();
+        double CardTop() => card.TransformToAncestor(viewport).TransformBounds(new Rect(card.RenderSize)).Top;
+        check(CardTop() >= 1, "The tilted first card stays inside the scroll viewport");
         capture(window, "Instance-Hover");
         CardMotion.PreviewPointer(card, new Point(card.ActualWidth * .1, card.ActualHeight * .8)); await Task.Delay(130);
         check(transforms.Children.OfType<RotateTransform>().Single().Angle < -.1, "Moving across the card reverses its slight rotation");
@@ -81,6 +105,7 @@ internal static class LibraryMotionTests
         }
         Start(CardAnimationMode.Lift); await Task.Delay(270);
         check(store.Load().Appearance.CardAnimation == CardAnimationMode.Lift && CardMotion.GetMode(card) == CardAnimationMode.Lift, "Lift applies and saves immediately");
+        check(CardTop() >= 1, "The lifted first card keeps its top border visible");
         check(Math.Abs(lift.Y + 5) < .01 && lift.X == 0 && scale.ScaleX == 1 && turn.Angle == 0 && tilt.AngleX == 0, "Lift moves upward without scaling or rotating");
         card.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent }); await Task.Delay(250);
         check(!CardMotion.IsMoving(card) && card.Effect is null, "Leaving the lifted card releases motion and shadow");
@@ -89,7 +114,7 @@ internal static class LibraryMotionTests
         CardMotion.PreviewPointer(card, new Point(card.ActualWidth * .8, card.ActualHeight * .4)); await Task.Delay(220);
         check(CardMotion.IsMoving(card) && card.Effect is not null && lift.Y < 0, "Rapid leave and return cannot let an obsolete completion clear the new animation");
         Find<RadioButton>("NavSettings").IsChecked = true;
-        var preset = Find<WrapPanel>("ThemePresetButtons").Children.OfType<Button>().Single(button => button.Tag as string == "#32634D");
+        var preset = Find<WrapPanel>("ThemePresetButtons").Children.OfType<Button>().Single(button => button.Tag as string == "#9333EA");
         preset.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         check(store.Load().Appearance.LaunchBarMode == LaunchBarMode.OnApproach && store.Load().Appearance.CardAnimation == CardAnimationMode.Lift,
             "Switching theme presets preserves launch bar and card interaction preferences");
@@ -114,7 +139,7 @@ internal static class LibraryMotionTests
             "Saving custom appearance retains the chosen animation instead of restoring a stale draft preference");
         Find<RadioButton>("NavSettings").IsChecked = true; preset.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         always.IsChecked = true; Choice(CardAnimationMode.FloatTilt).IsChecked = true; Find<RadioButton>("NavLibrary").IsChecked = true; window.UpdateLayout();
-        check(host.IsRevealed && host.SlideOffset == 0 && library.RowDefinitions[3].Height.Value == 84, "Permanent mode restores the reserved footer row without an animation or blank overlay");
+        check(host.IsRevealed && host.SlideOffset == 0 && host.Height == 92 && library.RowDefinitions[3].Height.Value == host.Height, "Permanent mode restores the prototype's footer height without an animation or blank overlay");
         capture(window, "LaunchBar-Always");
         foreach (var width in new[] { 1020d, 1240d })
         {

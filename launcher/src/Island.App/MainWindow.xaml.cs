@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,7 +16,7 @@ public partial class MainWindow : Window
     private readonly LauncherStore store;
     private readonly LauncherState state;
     internal JavaRuntimeCache JavaRuntimes { get; }
-    private readonly JvmSettingsEditor globalJvm = new();
+    private readonly JvmSettingsEditor globalJvm = new(groupAdvanced: true);
     private readonly Func<IReadOnlyList<string>?> selectGameFolders;
     private readonly Func<string?>? selectSkin;
     private readonly Func<CancellationToken, Task<MemoryCleanupResult>> cleanMemory;
@@ -24,6 +25,7 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? operation;
     private Process? game;
+    private CancellationTokenSource? detachGame;
     private Task? runningOperation;
     private bool ready;
     private bool closeAfterOperation;
@@ -34,17 +36,36 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim logGate = new(1, 1);
     private InstanceCard? Selected => InstanceList.SelectedItem as InstanceCard;
     private string ActiveInstanceKey => GameFolder.NormalizePath(state.GameDirectory).ToUpperInvariant() + "|" + state.SelectedInstanceId;
+    private readonly string? copyAccent;
+    private string DisplayAccent => copyAccent ?? state.ThemeColor;
+
     public MainWindow(LauncherStore? launcherStore = null, Func<IReadOnlyList<string>?>? gameFolderPicker = null, Func<string?>? skinPicker = null, Func<string?>? backgroundPicker = null,
         Func<CancellationToken, Task<MemoryCleanupResult>>? memoryCleaner = null, Func<string, IDisposable>? gpuPreferenceFactory = null, Action<string>? instanceDirectoryOpener = null,
         JavaRuntimeCache? javaRuntimes = null, ILauncherDownloads? downloadService = null, BlockDock.App.DownloadQueue? downloadQueue = null,
-        Func<bool>? confirmDownloadClose = null, IContentDownloads? contentService = null, ITerracottaSession? multiplayerSession = null, Action<string>? instanceRecycler = null)
+        Func<bool>? confirmDownloadClose = null, IContentDownloads? contentService = null, ITerracottaSession? multiplayerSession = null, Action<string>? instanceRecycler = null, string? copyAccent = null)
     {
+        this.copyAccent = copyAccent;
         recycleInstance = instanceRecycler ?? RecycleInstanceDirectory;
-        store = launcherStore ?? new(); state = store.Load(); ThemeManager.Apply(state.ThemeColor, dark: state.Appearance.DarkTheme);
+        store = launcherStore ?? new(); state = store.Load(); ThemeManager.Apply(DisplayAccent, dark: state.Appearance.DarkTheme);
         JavaRuntimes = javaRuntimes ?? new JavaRuntimeCache(store.DirectoryPath);
         javaDownloads = new JavaDownloads(store.DirectoryPath);
-        AppearanceRenderer.NativeWindow = false; AppearanceRenderer.Apply(state.Appearance, state.ThemeColor);
-        InitializeComponent(); InitializeAppearance(backgroundPicker);
+        AppearanceRenderer.NativeWindow = false; AppearanceRenderer.Apply(state.Appearance, DisplayAccent);
+        InitializeComponent();
+        if (copyAccent is not null)
+        {
+            Title += " · 副本";
+            WindowEditionLabel.Text = "副本  /  " + copyAccent;
+            WindowEditionLabel.SetResourceReference(TextBlock.ForegroundProperty, "AccentInk");
+        }
+        LogBox.IsUndoEnabled = false;
+        logTimer.Tick += (_, _) => FlushGameOutput();
+        Closed += (_, _) => logTimer.Stop();
+        var assembly = typeof(MainWindow).Assembly;
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]
+            ?? assembly.GetName().Version?.ToString(3);
+        WindowVersionLabel.Text = $"ISLAND LAUNCHER  /  {version}";
+        SettingsVersionLabel.Text = $"岛屿启动器 {version} · ";
+        InitializeAppearance(backgroundPicker);
         InitializeDownloads(downloadService, downloadQueue, confirmDownloadClose, contentService);
         InitializeInstanceMenus();
         Closed += (_, _) => ClearManagement();
@@ -76,14 +97,17 @@ public partial class MainWindow : Window
         ApplyJavaChoices(JavaRuntimes.Snapshot().Items, state.JavaPath);
         InitializeJavaDownloads();
         InitializeCurseForge();
+        InitializeGameWindow();
+        InitializeSettingsWorkspace();
         JavaStatus.Text = "正在载入 Java 检测记录…";
         RefreshFolderTabs();
         ready = true; NavLibrary.IsChecked = true;
         Loaded += (_, _) =>
         {
-            try { ReloadLibrary(); ReloadAccounts(); Log("岛屿启动器 1.2.0 已就绪。"); if (store.LoadWarning is not null) Log(store.LoadWarning); }
+            try { ReloadLibrary(); ReloadAccounts(); Log($"岛屿启动器 {version} 已就绪。"); if (store.LoadWarning is not null) Log(store.LoadWarning); }
             catch (Exception ex) { Report(ex); }
             _ = RefreshJavaAsync(false);
+            _ = RecoverInterruptedGameAsync();
         };
     }
     private void Navigate(object sender, RoutedEventArgs e)
@@ -94,7 +118,7 @@ public partial class MainWindow : Window
         var target = page switch
         {
             "Accounts" => (FrameworkElement)AccountsPage, "Downloads" => DownloadCenterView,
-            "Multiplayer" => MultiplayerPage, "Logs" => LogsPage, "Settings" => SettingsPage, _ => LibraryPage
+            "Multiplayer" => MultiplayerPage, "Logs" => LogsPage, "Settings" => SettingsWorkspace, _ => LibraryPage
         };
         ShowPage(target);
         if (page == "Downloads" && !DownloadCenterView.IsPreparingArchive) DownloadCenterView.Activate();
@@ -124,15 +148,26 @@ public partial class MainWindow : Window
             InstanceList.SelectedItem = visible.FirstOrDefault(c => c.Key == selected) ?? visible.FirstOrDefault();
         }
         finally { updatingFolders = false; }
-        InstanceCount.Text = $"{visible.Count} 个世界";
+        InstanceCount.Text = $"{visible.Count} 个实例";
         EmptyLibrary.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var filtered = state.ShowFavorites || search.Length > 0;
-        EmptyTitle.Text = filtered ? "暂时没有匹配的实例" : "给第一个世界留个位置";
-        EmptyDescription.Text = filtered ? "试试其他关键词，或在文件夹标签中收藏喜欢的实例。" : "创建一个新实例，或导入下载器 / 其他启动器的 .minecraft 目录。";
+        EmptyTitle.Text = search.Length > 0 ? "没有找到匹配的实例" : state.ShowFavorites ? "还没有收藏实例" : "给第一个世界留个位置";
+        EmptyDescription.Text = search.Length > 0 ? "试试实例名称、游戏版本或加载器名称。" : state.ShowFavorites
+            ? "打开任一目录，点击实例卡片上的星标即可收藏。" : "创建一个新实例，或导入下载器 / 其他启动器的 .minecraft 目录。";
+        EmptySearchResetButton.Visibility = search.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyCreateButton.Visibility = filtered ? Visibility.Collapsed : Visibility.Visible;
         UpdateLibrarySelection();
     }
-    private void SearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    private void SearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (ClearInstanceSearchButton is not null) ClearInstanceSearchButton.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyFilter();
+    }
+    private void ClearInstanceSearch(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.Focus();
+    }
     private void SelectInstance(object sender, SelectionChangedEventArgs e)
     {
         if (!ready || updatingFolders) return;
@@ -148,21 +183,23 @@ public partial class MainWindow : Window
     {
         var selected = Selected;
         GlobalMemoryEditor.SetContext(selected?.RuntimeDirectory);
-        SelectedName.Text = selected?.DisplayName ?? "选择一个实例";
+        var displayName = selected?.DisplayName ?? "选择一个实例";
+        if (SelectedName.Text != displayName) ControlMotion.Fade(LaunchSummary);
+        SelectedName.Text = displayName;
         var runtime = selected is null ? null : state.RuntimeFor(selected.GameDirectory, selected.Id);
         SelectedDetail.Text = selected is null ? "选择实例后可管理 Java、存档与模组" : selected.VersionLine + "  ·  " + selected.Loader + "  ·  " + (runtime!.AutoMemory ? "自动内存" : runtime.MemoryMb + " MB") + "  ·  " + (selected.Runtime.Isolated ? "独立目录" : "共享目录");
         ManageButton.IsEnabled = selected is not null && operation is null && game is null;
-        LaunchButton.IsEnabled = selected is not null && operation is null && game is null && !DownloadCenterView.Queue.IsBusy;
+        LaunchButton.IsEnabled = selected is not null && operation is null && game is null && !Conflicts(DownloadCenterView.Queue.Current, selected);
         FolderTabs.IsEnabled = operation is null || game is not null;
         ManageFoldersButton.IsEnabled = operation is null && game is null;
-        ContinueButton.IsEnabled = recentGame is not null && operation is null && game is null && !DownloadCenterView.Queue.IsBusy;
+        ContinueButton.IsEnabled = recentGame is not null && operation is null && game is null && !Conflicts(DownloadCenterView.Queue.Current, recentGame.Card);
         AddInstanceButton.IsEnabled = operation is null && game is null;
         CleanMemoryNowButton.IsEnabled = operation is null && game is null;
         DownloadJavaButton.IsEnabled = operation is null && game is null;
         dollCleanMemoryItem.IsEnabled = operation is null && game is null;
         LaunchButton.Content = game is null ? "▶  启动游戏" : "游戏运行中";
     }
-    private void RefreshLibrary(object sender, RoutedEventArgs e) { try { ReloadLibrary(); StatusLabel.Text = "●  实例列表已刷新"; } catch (Exception ex) { Report(ex); } }
+    private void RefreshLibrary(object sender, RoutedEventArgs e) { try { ReloadLibrary(); } catch (Exception ex) { Report(ex); } }
     private void CreateInstance(object sender, RoutedEventArgs e)
     {
         if (operation is not null || game is not null) { Notice("请等待当前任务或游戏结束。"); return; }
@@ -222,14 +259,19 @@ public partial class MainWindow : Window
         if (Selected is not { } selected || game is not null || operation is not null) return;
         await LaunchInstanceAsync(selected);
     }
-    private async Task LaunchInstanceAsync(InstanceCard selected, string? world = null, bool activateFolder = false)
+    private async Task LaunchInstanceAsync(InstanceCard selected, string? world = null, bool activateFolder = false, string? server = null)
     {
-        if (DownloadCenterView.Queue.IsBusy) { Notice("正在安装实例，请等待下载任务结束或暂停后再启动游戏。"); return; }
+        if (operation is not null || game is not null) return;
+        if (Conflicts(DownloadCenterView.Queue.Current, selected)) { Notice("正在写入这个实例的文件，请等待任务结束或暂停后再启动游戏。"); return; }
         var account = state.Accounts.FirstOrDefault(a => a.Id == state.SelectedAccountId);
-        if (account is null) { NavAccounts.IsChecked = true; StatusLabel.Text = "●  请先添加或选择玩家账号"; return; }
+        if (account is null) { NavAccounts.IsChecked = true; return; }
         var gameRoot = selected.GameDirectory;
+        launching = selected;
         await RunOperationAsync(async token =>
         {
+            DiagnosisPanel.Visibility = Visibility.Collapsed;
+            diagnosis = null; failureCard = null; reportText = "";
+            pendingOutput.Clear();
             var preparation = Stopwatch.StartNew();
             Directory.CreateDirectory(Path.Combine(store.DirectoryPath, "logs"));
             currentLog = Path.Combine(store.DirectoryPath, "logs", DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".log");
@@ -301,7 +343,7 @@ public partial class MainWindow : Window
             {
                 ApplyJavaChoices(JavaRuntimes.Snapshot().Items, ReadJavaValue());
                 JavaStatus.Text = "未找到或无法运行已保存的 Java，已重新检测并匹配 Java " + java.Version + "。\n" + java.Path;
-                Log(JavaStatus.Text); ShowRuntimeFeedback(JavaStatus.Text, true);
+                Log(JavaStatus.Text); ShowRuntimeFeedback(JavaStatus.Text);
             }
             await outputLog.WriteLineAsync($"Island Launcher · {selected.Id} · Java {java.Version}");
             await Stage("Java 已匹配");
@@ -318,7 +360,9 @@ public partial class MainWindow : Window
             var memory = runtime.AutoMemory ? MemoryAllocator.Recommend(MemoryAllocator.ReadSystem(), MemoryAllocator.CountMods(selected.RuntimeDirectory), java.Is64Bit) : runtime.MemoryMb;
             Log($"内存：{memory} MB · " + (runtime.AutoMemory ? "自动分配" : "手动设置"));
             token.ThrowIfCancellationRequested(); OperationLabel.Text = "正在启动 Minecraft…";
-            var plan = await Task.Run(() => GameLauncher.Prepare(gameRoot, resolved, java.Path, memory, identity, world, selected.Isolation, runtime.Jvm, java.Major), token);
+            var plan = await Task.Run(() => GameLauncher.Prepare(gameRoot, resolved, java.Path, memory, identity, world, selected.Isolation, runtime.Jvm, java.Major, server), token);
+            var abnormalExit = true;
+            using var detach = new CancellationTokenSource();
             IDisposable? gpuPreference = null;
             try
             {
@@ -329,31 +373,75 @@ public partial class MainWindow : Window
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Log("无法设置高性能显卡偏好，继续使用系统设置：" + ex.Message); }
                 }
                 await Stage("启动参数与原生库已准备，正在启动 Minecraft");
+                token.ThrowIfCancellationRequested();
+                var startedUtc = DateTime.UtcNow;
+                observedServer = null;
                 var process = new Process { StartInfo = plan.StartInfo };
                 try { if (!process.Start()) throw new InvalidOperationException("Java 进程未能启动。"); }
                 catch { process.Dispose(); throw; }
-                game = process; selected.Preferences.LastPlayed = DateTimeOffset.Now; state.RememberInstance(selected.Id, gameRoot); store.Save(state);
+                game = process;
+                detachGame = detach;
+                await outputLog.WriteLineAsync($"Island JVM {process.Id} {SessionKey(selected.Key)}");
+                await outputLog.FlushAsync();
+                selected.Preferences.LastPlayed = DateTimeOffset.Now; state.RememberInstance(selected.Id, gameRoot); store.Save(state);
+                DownloadCenterView.Queue.RecheckWaiting();
                 UpdateSelected(); CancelButton.Content = "结束游戏"; OperationProgress.IsIndeterminate = true;
-                OperationLabel.Text = "Minecraft 运行中 · " + selected.DisplayName; StatusLabel.Text = "●  游戏运行中";
+                OperationLabel.Text = "Minecraft 运行中 · " + selected.DisplayName;
                 Log("游戏进程已启动。输出将显示在「运行日志」。");
+                ApplyPlayingWindow();
                 var watch = Stopwatch.StartNew();
                 using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { } });
-                var stdout = ReadOutputAsync(process.StandardOutput, outputLog); var stderr = ReadOutputAsync(process.StandardError, outputLog);
-                await process.WaitForExitAsync(CancellationToken.None); await Task.WhenAll(stdout, stderr);
+                using var stdoutReader = process.StandardOutput;
+                using var stderrReader = process.StandardError;
+                var stdout = ReadOutputAsync(stdoutReader, outputLog, detach.Token);
+                var stderr = ReadOutputAsync(stderrReader, outputLog, detach.Token);
+                try { await process.WaitForExitAsync(detach.Token); }
+                catch (OperationCanceledException) when (detach.IsCancellationRequested)
+                {
+                    // A pipe read may stay blocked until Java writes again. Only wait for active file writes.
+                    await logGate.WaitAsync();
+                    try { await outputLog.WriteLineAsync("Island finished detached"); }
+                    finally { logGate.Release(); }
+                    selected.Preferences.PlayedMinutes += watch.Elapsed.TotalMinutes;
+                    if (observedServer is not null) selected.Preferences.LastServer = observedServer;
+                    abnormalExit = false;
+                    return;
+                }
+                await Task.WhenAll(stdout, stderr);
+                FlushGameOutput();
                 await outputLog.FlushAsync();
+                var exit = process.ExitCode;
+                abnormalExit = exit != 0 && !token.IsCancellationRequested;
+                if (abnormalExit)
+                {
+                    try
+                    {
+                        abnormalExit = await ShowDiagnosisAsync(selected, exit, startedUtc, account, currentLog, process.Id);
+                        if (!abnormalExit) Log("游戏已关闭，后台线程退出超时，已保留看门狗报告。");
+                    }
+                    catch (Exception ex) { Log("无法完成退出分析：" + ex.Message); NavLogs.IsChecked = true; }
+                }
+                if (!abnormalExit || diagnosis is not null)
+                {
+                    await outputLog.WriteLineAsync($"Island finished {exit}");
+                    await outputLog.FlushAsync();
+                }
+                if ((ServerHistory.Read(selected.RuntimeDirectory, startedUtc) ?? observedServer) is { } lastServer)
+                    selected.Preferences.LastServer = lastServer;
                 selected.Preferences.PlayedMinutes += watch.Elapsed.TotalMinutes; store.Save(state);
-                var exit = process.ExitCode; Log($"游戏已退出，退出码 {exit}，本次运行 {watch.Elapsed.TotalMinutes:0.0} 分钟。");
-                StatusLabel.Text = exit == 0 ? "●  游戏已正常结束" : $"●  游戏退出码 {exit}，请查看运行日志";
-                if (exit != 0 && !token.IsCancellationRequested) NavLogs.IsChecked = true;
+                Log($"游戏已退出，退出码 {exit}，本次运行 {watch.Elapsed.TotalMinutes:0.0} 分钟。");
             }
             finally
             {
-                if (game is { HasExited: false }) { try { game.Kill(true); await game.WaitForExitAsync(); } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { Log("结束游戏进程失败：" + ex.Message); } }
+                detachGame = null;
+                var stillPlaying = detach.IsCancellationRequested && game is { HasExited: false };
+                if (!stillPlaying && game is { HasExited: false }) { try { game.Kill(true); await game.WaitForExitAsync(); } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { Log("结束游戏进程失败：" + ex.Message); } }
                 game?.Dispose(); game = null; sensitiveToken = "";
+                FinishPlayingWindow(abnormalExit);
                 try { gpuPreference?.Dispose(); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Log("恢复图形偏好失败：" + ex.Message); }
-                if (!await GameLauncher.CleanupNativesAsync(gameRoot, plan.NativesDirectory)) Log("临时原生库仍被系统占用，可在游戏结束后手动清理：" + plan.NativesDirectory);
-                ReloadLibrary();
+                if (!stillPlaying && !await GameLauncher.CleanupNativesAsync(gameRoot, plan.NativesDirectory)) Log("临时原生库仍被系统占用，可在游戏结束后手动清理：" + plan.NativesDirectory);
+                if (!stillPlaying) ReloadLibrary();
             }
             }
             catch (Exception ex)
@@ -370,22 +458,60 @@ public partial class MainWindow : Window
         try { return MemoryAllocator.ReadSystem().AvailableMb; }
         catch (InvalidOperationException) { return null; }
     }
-    private async Task ReadOutputAsync(StreamReader reader, StreamWriter output)
+    private readonly StringBuilder pendingOutput = new();
+    private readonly System.Windows.Threading.DispatcherTimer logTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private void FlushGameOutput()
+    {
+        logTimer.Stop();
+        if (pendingOutput.Length == 0) return;
+        AppendLogPreview(pendingOutput.ToString());
+        pendingOutput.Clear();
+    }
+
+    private void AppendLogPreview(string text)
+    {
+        // Keep the preview bounded without materializing the entire WPF text on each game line.
+        if (LogBox.Text.Length + text.Length > 80000)
+        {
+            var previous = LogBox.Text;
+            LogBox.Text = previous[Math.Max(0, previous.Length - 32000)..];
+        }
+        LogBox.AppendText(text.Length > 40000 ? text[^40000..] : text);
+        if (LogBox.IsVisible) LogBox.ScrollToEnd();
+    }
+
+    private async Task ReadOutputAsync(StreamReader reader, StreamWriter output, CancellationToken detach)
     {
         var formatter = new GameLogFormatter();
         async Task WriteLineAsync(string line)
         {
             // Some loaders print their command line; redact the current access token before disk/UI output.
             if (sensitiveToken.Length > 0) line = line.Replace(sensitiveToken, "[已隐藏凭据]", StringComparison.Ordinal);
-            Log(line);
+            if (ServerHistory.FromLog(line) is { } server) observedServer = server;
+            if (pendingOutput.Length > 24000) FlushGameOutput();
+            pendingOutput.Append('[').Append(DateTime.Now.ToString("HH:mm:ss")).Append("] ")
+                .AppendLine(line.Length > 8192 ? line[..8192] + "…" : line);
+            if (!logTimer.IsEnabled) logTimer.Start();
             await logGate.WaitAsync();
-            try { if (currentLog.Length > 0) await output.WriteLineAsync(line); }
+            try
+            {
+                if (!detach.IsCancellationRequested && currentLog.Length > 0)
+                {
+                    await output.WriteLineAsync(line);
+                    if (CrashAnalysis.NativeFailure(line) || line.Contains("hs_err_pid", StringComparison.Ordinal))
+                        await output.FlushAsync();
+                }
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { currentLog = ""; Log("日志文件写入失败：" + ex.Message); }
             finally { logGate.Release(); }
         }
-        while (await reader.ReadLineAsync() is { } raw)
-            if (formatter.Push(raw) is { } line) await WriteLineAsync(line);
-        if (formatter.Flush() is { } remaining) await WriteLineAsync(remaining);
+        try
+        {
+            while (!detach.IsCancellationRequested && await reader.ReadLineAsync() is { } raw)
+                if (!detach.IsCancellationRequested && formatter.Push(raw) is { } line) await WriteLineAsync(line);
+            if (!detach.IsCancellationRequested && formatter.Flush() is { } remaining) await WriteLineAsync(remaining);
+        }
+        catch (Exception ex) when (detach.IsCancellationRequested && ex is IOException or ObjectDisposedException) { }
     }
     private IProgress<InstallProgress> Progress() => new Progress<InstallProgress>(progress =>
     {
@@ -404,11 +530,12 @@ public partial class MainWindow : Window
         CancelButton.Content = "取消"; CancelButton.IsEnabled = true; UpdateSelected();
         async Task ExecuteAsync() { await Task.Yield(); current.Token.ThrowIfCancellationRequested(); await action(current.Token); }
         try { runningOperation = ExecuteAsync(); await runningOperation; }
-        catch (OperationCanceledException) { Log("任务已取消，已下载的缓存可在下次安装时复用。"); StatusLabel.Text = "●  已取消"; }
+        catch (OperationCanceledException) { Log("任务已取消，已下载的缓存可在下次安装时复用。"); }
         catch (Exception ex) { Report(ex); }
         finally
         {
             operation = null; runningOperation = null;
+            if (launching is not null) { launching = null; DownloadCenterView.Queue.RecheckWaiting(); }
             OperationPanel.Visibility = Visibility.Collapsed; UpdateSelected();
             if (closeAfterOperation) _ = Dispatcher.BeginInvoke(new Action(Close));
         }
@@ -423,17 +550,20 @@ public partial class MainWindow : Window
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => Log(text)); return; }
         if (sensitiveToken.Length > 0) text = text.Replace(sensitiveToken, "[已隐藏凭据]", StringComparison.Ordinal);
         var line = $"[{DateTime.Now:HH:mm:ss}] {text}\n";
-        if (LogBox.Text.Length > 240000) LogBox.Text = LogBox.Text[^160000..];
-        LogBox.AppendText(line); LogBox.ScrollToEnd();
+        AppendLogPreview(line);
     }
-    private void Report(Exception ex) { Log("错误：" + ex.Message); StatusLabel.Text = "●  操作未完成，请查看提示"; MessageWindow.Inform(this, ex.Message); }
+    private void Report(Exception ex) { Log("错误：" + ex.Message); MessageWindow.Inform(this, ex.Message); }
     private void Notice(string text) => MessageWindow.Inform(this, text);
     public static void OpenPath(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     private void OpenLogs(object sender, RoutedEventArgs e) { try { var path = Path.Combine(store.DirectoryPath, "logs"); Directory.CreateDirectory(path); OpenPath(path); } catch (Exception ex) { Report(ex); } }
-    private void CopyLogs(object sender, RoutedEventArgs e) { try { Clipboard.SetText(LogBox.Text); StatusLabel.Text = "●  日志已复制"; } catch (Exception ex) { Report(ex); } }
+    private void CopyLogs(object sender, RoutedEventArgs e) { try { Clipboard.SetText(LogBox.Text); ShowSettingsFeedback("日志已复制"); } catch (Exception ex) { Report(ex); } }
     private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void Maximize(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
+    private void CloseWindow(object sender, RoutedEventArgs e)
+    {
+        if (tray != null && game is { HasExited: false } && state.GameWindow == GameWindowMode.Tray) Hide();
+        else Close();
+    }
     private void UpdateWindowOutline(object sender, SizeChangedEventArgs e) => RefreshWindowOutline();
     private void UpdateWindowState(object? sender, EventArgs e)
     {
@@ -455,39 +585,49 @@ public partial class MainWindow : Window
     }
     private void AdaptLayout(object sender, SizeChangedEventArgs e)
     {
-        if (ready)
-        {
-            LibraryPage.RowDefinitions[0].Height = new GridLength(e.NewSize.Height < 750 ? 160 : 180);
-            AppearancePreviewHost.Height = e.NewSize.Height < 750 ? 226 : 270;
-            var compact=e.NewSize.Height<830;
-            SidebarLayout.RowDefinitions[0].Height=new GridLength(compact ? 64 : 94);
-            SidebarBrand.Margin=new Thickness(28,compact ? 10 : 22,22,0);
-            foreach(var nav in new[]{NavLibrary,NavAccounts,NavDownloads,NavMultiplayer,NavLogs,NavSettings})
-            {
-                nav.Padding=new Thickness(17,compact ? 7 : 12,17,compact ? 7 : 12);
-                nav.Margin=new Thickness(12,compact ? 2 : 3,12,compact ? 2 : 3);
-            }
-            SidebarDoll.Height = compact ? 180 : 220;
-        }
+        if (!ready) return;
+        var compact = e.NewSize.Height < 750;
+        AppearancePreviewHost.Height = compact ? 226 : 270;
+        SidebarLayout.RowDefinitions[0].Height = new GridLength(compact ? 88 : 104);
+        SidebarBrand.Margin = new Thickness(28, compact ? 16 : 24, 28, 0);
     }
     private bool multiplayerStopped, stoppingMultiplayer;
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (!closeAfterOperation && managementPages.OfType<InstancePage>().FirstOrDefault() is { } instance && !instance.ConfirmDiscard(closingWindow: true))
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (!closeAfterOperation && game is not null && MultiplayerPage.HasRoom &&
+            !MessageWindow.Confirm(this, "退出好友联机", "Minecraft 将继续运行，但关闭启动器会退出当前房间。如果你是房主，好友会断开连接。确定关闭？", "退出并关闭"))
+        {
+            e.Cancel = true;
+            return;
+        }
         if (!downloadsStopped && DownloadCenterView.Queue.HasUnfinishedTasks)
         {
             e.Cancel = true; if (stoppingDownloads) return;
-            var message = game is null ? "关闭会取消尚未结束的下载任务，已下载缓存会保留。确定关闭？" : "关闭会取消下载并结束 Minecraft，未保存的游戏进度可能丢失。确定关闭？";
+            var message = game is null ? "关闭会取消尚未结束的下载任务，已下载缓存会保留。确定关闭？" : "关闭会取消下载任务，Minecraft 将继续运行。确定关闭？";
             if (!closeAfterOperation && !(confirmDownloadClose?.Invoke() ?? MessageWindow.Confirm(this, "关闭启动器", message, "取消任务并关闭"))) return;
-            closeAfterOperation = true; stoppingDownloads = true; operation?.Cancel();
+            closeAfterOperation = true; stoppingDownloads = true;
+            if (game is null) operation?.Cancel();
             try { await DownloadCenterView.ShutdownAsync(); }
             finally { downloadsStopped = true; stoppingDownloads = false; }
-            if (operation is null) _ = Dispatcher.BeginInvoke(new Action(Close));
+            if (operation is null || game is not null) _ = Dispatcher.BeginInvoke(new Action(Close));
             return;
         }
         if (operation is not null)
         {
             e.Cancel = true;
-            if (closeAfterOperation || MessageWindow.Confirm(this, "关闭启动器", game is null ? "取消当前任务并关闭启动器？" : "关闭将结束正在运行的游戏，未保存进度可能丢失。确定关闭？", "关闭启动器"))
+            if (detachGame is not null)
+            {
+                closeAfterOperation = true;
+                CancelButton.IsEnabled = false;
+                detachGame.Cancel();
+                return;
+            }
+            if (closeAfterOperation || MessageWindow.Confirm(this, "关闭启动器", "取消当前任务并关闭启动器？", "关闭启动器"))
             { closeAfterOperation = true; operation.Cancel(); }
             return;
         }
@@ -495,7 +635,7 @@ public partial class MainWindow : Window
         {
             e.Cancel=true;if(stoppingMultiplayer)return;
             if(MultiplayerPage.HasRoom && !closeAfterOperation && !MessageWindow.Confirm(this,"退出好友联机","关闭启动器会退出当前房间。如果你是房主，好友会断开连接。确定关闭？","退出并关闭"))return;
-            stoppingMultiplayer=true;
+            closeAfterOperation=true; stoppingMultiplayer=true;
             try{await MultiplayerPage.ShutdownAsync();}
             catch(Exception ex){Log("联机组件退出提示："+ex.Message);}
             finally{multiplayerStopped=true;stoppingMultiplayer=false;}

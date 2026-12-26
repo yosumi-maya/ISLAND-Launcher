@@ -19,6 +19,11 @@ public partial class MainWindow
         AccountsList.ItemsSource = state.Accounts.Select(account => new AccountCard(account, SkinImages.Avatar(account.SkinPng), account.Id == state.SelectedAccountId)).ToArray();
         NoAccounts.Visibility = state.Accounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var active = state.Accounts.FirstOrDefault(a => a.Id == state.SelectedAccountId);
+        if (SidebarPlayer.Text != (active?.Name ?? "添加玩家"))
+        {
+            ControlMotion.Fade(SidebarAccountButton);
+            ControlMotion.Fade(SidebarDoll);
+        }
         SidebarPlayer.Text = active?.Name ?? "添加玩家";
         SidebarAccountType.Text = active is null ? "开始你的旅程" : active.Microsoft ? "Microsoft 正版账号" : "本地离线账号";
         SidebarPlayer.ToolTip = active?.Name;
@@ -42,7 +47,7 @@ public partial class MainWindow
             var existing = state.Accounts.FirstOrDefault(a => !a.Microsoft && a.Uuid == account.Uuid);
             if (existing is not null) account = existing; else state.Accounts.Add(account);
             state.SelectedAccountId = account.Id; store.Save(state); ReloadAccounts();
-            StatusLabel.Text = "●  当前玩家：" + account.Name;
+
         }
         catch (Exception ex) { Report(ex); }
     }
@@ -73,13 +78,13 @@ public partial class MainWindow
             }
             else state.Accounts.Add(result.Account);
             state.SelectedAccountId = result.Account.Id; store.Save(state); ReloadAccounts();
-            StatusLabel.Text = "●  已登录：" + result.Account.Name;
+
         }, "正在准备 Microsoft 登录…");
     }
     private void UseAccount(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: PlayerAccount account }) return;
-        try { state.SelectedAccountId = account.Id; store.Save(state); ReloadAccounts(); StatusLabel.Text = "●  当前玩家：" + account.Name; }
+        try { state.SelectedAccountId = account.Id; store.Save(state); ReloadAccounts(); }
         catch (Exception ex) { Report(ex); }
     }
     private void RemoveAccount(object sender, RoutedEventArgs e)
@@ -110,9 +115,9 @@ public partial class MainWindow
     private void ReportJavaUnavailable(string path)
     {
         var message = (File.Exists(path) ? "该路径的 Java 无法运行：" : "未找到该路径的 Java：") + path + "\n正在自动重新检测…";
-        JavaStatus.Text = message; StatusLabel.Text = "●  已保存的 Java 不可用，正在重新检测";
+        JavaStatus.Text = message;
         if (operation is not null) OperationLabel.Text = "已保存的 Java 不可用，正在重新检测…";
-        Log(message); ShowRuntimeFeedback(message, true);
+        Log(message); ShowRuntimeFeedback(message);
     }
     private async void DetectJava(object sender, RoutedEventArgs e) => await RefreshJavaAsync(true);
     private async Task RefreshJavaAsync(bool force)
@@ -137,6 +142,7 @@ public partial class MainWindow
                 state.JavaPath = "";
                 try { store.Save(state); } catch { state.JavaPath = saved; throw; }
                 if (string.Equals(current, saved, StringComparison.OrdinalIgnoreCase)) current = "";
+                if (savedSettingsFields.Length > 0) savedSettingsFields[1][0] = state.JavaPath;
             }
             else if (force) store.Save(state);
             ApplyJavaChoices(found, current);
@@ -145,7 +151,7 @@ public partial class MainWindow
                 : $"检测到 {found.Count} 个 Java 环境，已更新检测记录。自动选择会按游戏版本匹配。";
             JavaStatus.Text = (missing is null ? "" : "未找到该路径的 Java：" + missing + "\n已自动重新检测。" + (missingSelection ? "已切换为自动选择。" : "") + "\n")
                 + result + (JavaRuntimes.SaveWarning is null ? "" : "\n" + JavaRuntimes.SaveWarning);
-            if (missing is not null) { Log(JavaStatus.Text); ShowRuntimeFeedback(JavaStatus.Text, true); StatusLabel.Text = "●  Java 已重新检测"; }
+            if (missing is not null) { Log(JavaStatus.Text); ShowRuntimeFeedback(JavaStatus.Text); }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { JavaStatus.Text = ex.Message; }
@@ -153,26 +159,22 @@ public partial class MainWindow
     }
     private void SaveSettings(object sender, RoutedEventArgs e)
     {
-        if (operation is not null || game is not null) { Notice("请等待任务或游戏结束后再保存运行设置。"); return; }
+        if (operation is not null || game is not null) { RefreshSettingsDraft("请等待任务或游戏结束后再保存设置。", error: true); return; }
         try
         {
             var memory = GlobalMemoryEditor.ManualMemoryMb;
             var java = ReadJavaValue();
             if (java.Length > 0 && !File.Exists(java)) throw new ArgumentException("Java 路径不存在。请重新选择，或留空使用自动选择。");
             var jvm = globalJvm.Read();
-            var themeColor = AppearanceSettings.NormalizeColor(ThemeColorBox.Text);
             if (!GlobalMemoryEditor.Automatic && jvm.InitialMemoryMb > memory) throw new ArgumentException("初始堆内存不能大于最大游戏内存。");
-            var appearance = BackgroundImages.Persist(ReadAppearance(), store.DirectoryPath);
-            var previousAppearance = state.Appearance; var previousTheme = state.ThemeColor;
-            var previousCleanup = state.CleanMemoryBeforeLaunch;
-            var previousJavaDownload = (state.AutoDownloadJava, state.JavaDownloadVendor, state.JavaSource);
+            var previous = (state.MemoryMb, state.JavaPath, state.AutoMemory, state.Jvm, state.CleanMemoryBeforeLaunch,
+                state.AutoDownloadJava, state.JavaDownloadVendor, state.JavaSource, state.Source, state.DownloadParallelDownloads);
             state.MemoryMb = memory; state.JavaPath = java;
             state.AutoMemory = GlobalMemoryEditor.Automatic; state.Jvm = jvm;
             state.CleanMemoryBeforeLaunch = CleanMemoryBeforeLaunchBox.IsChecked == true;
             state.AutoDownloadJava = AutoDownloadJavaBox.IsChecked == true;
             state.JavaDownloadVendor = ReadJavaVendor();
             state.JavaSource = ReadJavaSource();
-            state.ThemeColor = themeColor; state.Appearance = appearance;
             state.Source = SourceBox.SelectedValue is DownloadSource source ? source : DownloadSource.Auto;
             state.DownloadParallelDownloads = DownloadParallelBox.SelectedItem is int parallel ? parallel : 8;
             try
@@ -181,15 +183,16 @@ public partial class MainWindow
             }
             catch
             {
-                state.Appearance = previousAppearance; state.ThemeColor = previousTheme; state.CleanMemoryBeforeLaunch = previousCleanup;
-                (state.AutoDownloadJava, state.JavaDownloadVendor, state.JavaSource) = previousJavaDownload;
+                (state.MemoryMb, state.JavaPath, state.AutoMemory, state.Jvm, state.CleanMemoryBeforeLaunch,
+                    state.AutoDownloadJava, state.JavaDownloadVendor, state.JavaSource, state.Source, state.DownloadParallelDownloads) = previous;
                 throw;
             }
-            appearanceTimer.Stop(); ApplySavedAppearance(); UpdateThemeButtons(); appearanceEditor?.Load(appearance); RefreshAppearancePreview();
-            ReloadLibrary();
-            StatusLabel.Text = "●  设置已保存";
+            UpdateSelected();
+
+            SetSettingsBaseline(); RefreshSettingsDraft("设置已保存");
+            ShowSettingsFeedback("设置已保存");
         }
-        catch (Exception ex) { Report(ex); }
+        catch (Exception ex) { RefreshSettingsDraft(ex.Message, error: true); ShowSettingsFeedback(ex.Message, error: true); }
     }
     private string ReadJavaValue() => JavaBox.SelectedItem is JavaChoice choice && (JavaBox.Text == choice.Display || JavaBox.Text == choice.Path) ? choice.Path : JavaBox.Text.Trim();
     private sealed record JavaChoice(string Path, string Display);

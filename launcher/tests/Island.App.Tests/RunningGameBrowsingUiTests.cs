@@ -49,7 +49,7 @@ internal static class RunningGameBrowsingUiTests
             var log = Find<TextBox>("LogBox"); await Wait(() => log.Text.Contains("ISLAND_UI_PROCESS_OK"));
             check(Find<ItemsControl>("FolderTabs").IsEnabled && !Find<Button>("LaunchButton").IsEnabled, "A real running JVM leaves folder browsing enabled while preventing a second launch");
             Folder(second);
-            check(Find<ListBox>("InstanceList").Items.Cast<InstanceCard>().Single().GameDirectory == second && Find<TextBlock>("StatusLabel").Text.Contains("游戏运行中"), "Switching folders during play updates the browser and preserves the running-game status");
+            check(Find<ListBox>("InstanceList").Items.Cast<InstanceCard>().Single().GameDirectory == second && Find<TextBlock>("OperationLabel").Text.Contains("运行中"), "Switching folders during play updates the browser and preserves the visible running-game status");
             Find<RadioButton>("FilterFavorites").IsChecked = true;
             check(Find<ListBox>("InstanceList").Items.Count == 2, "Favorites across folders remain browsable while the game runs");
             Find<TextBox>("SearchBox").Text = "正在浏览";
@@ -98,6 +98,12 @@ internal static class RunningGameBrowsingUiTests
             await Wait(() => task.IsEnded);
             check(task.State == DownloadTaskState.Completed && content.Runs.Single().TargetFiles.All(File.Exists)
                 && !log.Text.Contains("游戏已退出"), "The confirmed shader download installs into the running instance before the game exits");
+            var testFile = Path.Combine(first, "versions", "Alpha", "mods", "waiting.jar");
+            var held = center.Queue.EnqueueWork(state.DownloadSettings(), new("Mod", "deferred", [testFile], (_, _, _) => Task.FromResult("deferred")));
+            check(held.State == DownloadTaskState.Queued && held.Stage.Contains("退出"), "Changes to running mod files are deferred");
+            var other = center.Queue.EnqueueWork(state.DownloadSettings(), new("Other", "separate", [Path.Combine(second, "versions", "Alpha", "mods", "other.jar")], (_, _, _) => Task.FromResult("ready")));
+            await Wait(() => other.IsEnded);
+            check(held.State == DownloadTaskState.Queued && other.State == DownloadTaskState.Completed, "An independent download can pass a deferred change");
             Find<RadioButton>("NavLibrary").IsChecked = true;
             _ = window.Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -106,17 +112,38 @@ internal static class RunningGameBrowsingUiTests
             }));
             Click(Find<Button>("CancelButton"));
             await Wait(() => Find<Border>("OperationPanel").Visibility == Visibility.Collapsed);
+            await Wait(() => held.IsEnded);
+            check(held.State == DownloadTaskState.Completed, "A waiting mod download resumes on exit");
             var saved = store.Load();
             check(log.Text.Contains("WORKING_DIRECTORY=" + Path.Combine(first, "versions", "Alpha")) && saved.For(first, "Alpha").LastPlayed is not null && saved.For(second, "Alpha").LastPlayed is null,
                 "Ending the game after browsing another folder stops and records the original instance only");
             check(GameFolder.SamePath(saved.GameDirectory, second) && Find<ListBox>("InstanceList").Items.Cast<InstanceCard>().Single().GameDirectory == second && Find<Button>("LaunchButton").IsEnabled,
                 "Game exit keeps the user's current browsing directory and restores launch controls");
+
+            Click(Find<Button>("LaunchButton"));
+            await Wait(() => log.Text.Contains("WORKING_DIRECTORY=" + Path.Combine(second, "versions", "Alpha")));
+            var latest = new DirectoryInfo(Path.Combine(store.DirectoryPath, "logs")).GetFiles("*.log")
+                .OrderByDescending(file => file.CreationTimeUtc).First().FullName;
+            string header;
+            using (var reader = new StreamReader(File.Open(latest, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                header = reader.ReadToEnd();
+            using var jvm = System.Diagnostics.Process.GetProcessById(int.Parse(header.Split('\n')
+                .Single(line => line.StartsWith("Island JVM ")).Split(' ')[2]));
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            window.Close();
+            await Wait(() => closed || jvm.HasExited);
+            check(closed && !jvm.HasExited && File.ReadAllText(latest).Contains("Island finished detached"),
+                "Closing the launcher releases the log and leaves the real JVM running");
+            File.Delete(hold);
+            await Wait(() => jvm.HasExited);
+            check(File.Exists(hold + ".done"), "Detached JVM continues executing and finishes after the launcher closes");
         }
         finally
         {
             if (File.Exists(hold)) File.Delete(hold);
             await Wait(() => Find<Border>("OperationPanel").Visibility == Visibility.Collapsed);
-            window.Close();
+            if (window.IsVisible) window.Close();
         }
     }
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

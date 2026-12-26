@@ -8,16 +8,22 @@ public partial class MainWindow
     private readonly Stack<FormPage> managementPages = new();
     private FrameworkElement? currentPage;
     internal FormPage? ActiveManagementPage => managementPages.TryPeek(out var page) ? page : null;
-    private IEnumerable<FrameworkElement> MainPages => new FrameworkElement[] { LibraryPage, AccountsPage, DownloadCenterView, MultiplayerPage, LogsPage, SettingsPage, AppearancePage, ManagementPageHost };
+    private IEnumerable<FrameworkElement> MainPages => new FrameworkElement[] { LibraryPage, AccountsPage, DownloadCenterView, MultiplayerPage, LogsPage, SettingsWorkspace, AppearancePage, ManagementPageHost };
 
     private void ShowPage(FrameworkElement target)
     {
         if (ReferenceEquals(currentPage, target) && target.Visibility == Visibility.Visible) return;
+        HideSettingsFeedback();
         foreach (var page in MainPages)
         {
             PageTransitions.Reset(page); page.Visibility = ReferenceEquals(page, target) ? Visibility.Visible : Visibility.Collapsed;
         }
-        currentPage = target; PageTransitions.Enter(target);
+        var expanded = target == SettingsWorkspace || target == AppearancePage || target == ManagementPageHost && managementPages.Any(page => page is InstancePage);
+        SidebarSurface.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        ShellSidebarColumn.Width = new GridLength(expanded ? 0 : 204);
+        ShellGapColumn.Width = new GridLength(expanded ? 0 : 12);
+        currentPage = target;
+        PageTransitions.Enter(target);
     }
     private void ClearManagement()
     {

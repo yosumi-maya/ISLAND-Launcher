@@ -52,6 +52,7 @@ internal static class MemoryAllocationUiTests
         finally { host.Close(); }
 
         ((RadioButton)window.FindName("NavSettings")).IsChecked = true;
+        window.SelectSettingsSection(2); window.UpdateLayout();
         var editor = (MemoryAllocationEditor)window.FindName("GlobalMemoryEditor");
         var originalAuto = editor.Automatic; var originalMemory = editor.ManualMemoryMb;
         editor.CustomOption.IsChecked = true; editor.MemorySlider.Value = 6144;

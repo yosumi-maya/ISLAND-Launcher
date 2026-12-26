@@ -61,7 +61,7 @@ public static class CardMotion
         public void Follow(Point point)
         {
             var mode = GetMode(card);
-            if (mode == CardAnimationMode.Off || card.ActualWidth <= 0 || card.ActualHeight <= 0) return;
+            if (!SystemParameters.ClientAreaAnimation || mode == CardAnimationMode.Off || card.ActualWidth <= 0 || card.ActualHeight <= 0) return;
             var x = Math.Clamp(point.X / card.ActualWidth * 2 - 1, -1, 1); var y = Math.Clamp(point.Y / card.ActualHeight * 2 - 1, -1, 1);
             if (!hovered)
             {

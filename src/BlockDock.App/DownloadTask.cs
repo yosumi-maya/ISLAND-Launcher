@@ -16,6 +16,8 @@ public sealed class DownloadTask : INotifyPropertyChanged
     private sealed record PendingProgress(int Attempt, InstallProgress Progress);
     private PendingProgress? pending;
     private int attempt;
+    private long diskCheckedAt;
+    private string diskSpace = "";
     public event PropertyChangedEventHandler? PropertyChanged;
     public Guid Id { get; } = Guid.NewGuid();
     public InstallRequest Request { get; private set; }
@@ -93,7 +95,22 @@ public sealed class DownloadTask : INotifyPropertyChanged
         var progress = report.Progress;
         if (Stage != progress.Stage) AppendLog(progress.Stage);
         Stage = progress.Stage; Detail = Hide(progress.Detail); Percent = progress.Percent; IsIndeterminate = progress.Total == 0;
-        Numbers = $"{FormatBytes(progress.BytesPerSecond)}/s  ·  {FormatBytes(progress.Bytes)}";
+        if (diskSpace.Length == 0 || Environment.TickCount64 - diskCheckedAt > 5000)
+        {
+            diskCheckedAt = Environment.TickCount64;
+            try { diskSpace = "  ·  磁盘可用 " + FormatBytes(new DriveInfo(Path.GetPathRoot(TargetDirectory)!).AvailableFreeSpace); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { diskSpace = "  ·  磁盘空间未知"; }
+        }
+        var size = progress.TotalBytes is > 0 ? $"{FormatBytes(progress.CompletedBytes)} / {FormatBytes(progress.TotalBytes.Value)}" : $"{FormatBytes(progress.Bytes)} / 总量未知";
+        var remaining = progress.TotalBytes is > 0 && progress.BytesPerSecond > 0 ?
+            (progress.TotalBytes.Value - progress.CompletedBytes) / progress.BytesPerSecond : -1;
+        var eta = remaining switch
+        {
+            >= 86400 => $"约 {remaining / 86400:0.0} 天",
+            >= 0 => "约 " + TimeSpan.FromSeconds(Math.Ceiling(remaining)).ToString(@"hh\:mm\:ss"),
+            _ => "估算中"
+        };
+        Numbers = $"{FormatBytes(progress.BytesPerSecond)}/s  ·  本阶段 {size}  ·  剩余{eta}{diskSpace}";
         Notify();
     }
     internal void SetState(DownloadTaskState state, string stage, string detail = "")
@@ -114,6 +131,6 @@ public sealed class DownloadTask : INotifyPropertyChanged
         }
         Notify();
     }
-    private static string FormatBytes(double bytes) => bytes >= 1024 * 1024 * 1024 ? $"{bytes / (1024 * 1024 * 1024):F2} GB" : bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024):F1} MB" : $"{bytes / 1024:F0} KB";
+    private static string FormatBytes(double bytes) => bytes >= 1024 * 1024 * 1024 ? $"{bytes / (1024 * 1024 * 1024):F2} GB" : bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024):F1} MB" : bytes >= 1024 ? $"{bytes / 1024:F0} KB" : $"{bytes:F0} B";
     private void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
 }

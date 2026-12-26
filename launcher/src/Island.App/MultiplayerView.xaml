@@ -21,13 +21,13 @@
      <Button x:Name="LeaveButton" Grid.Column="1" Content="退出房间" Click="Leave" Visibility="Collapsed" Margin="12,0,0,0"/>
     </Grid>
     <TextBlock x:Name="DetailText" Text="首次使用会下载并校验约 8 MB 的官方联机组件。" Style="{DynamicResource Hint}" TextWrapping="Wrap" Margin="0,10,0,0"/>
-    <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="3" Margin="0,14,0,0" Visibility="Collapsed"/>
+    <ProgressBar x:Name="Progress" local:ControlMotion.Reveal="True" IsIndeterminate="True" Height="3" Margin="0,14,0,0" Visibility="Collapsed"/>
     <Button x:Name="CancelButton" Content="取消" Click="Cancel" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-    <Grid x:Name="RoomPanel" Visibility="Collapsed" Margin="0,18,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid x:Name="RoomPanel" local:ControlMotion.Reveal="True" Visibility="Collapsed" Margin="0,18,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel><TextBlock x:Name="RoomCaption" Text="分享房间码" Style="{DynamicResource Hint}"/><TextBox x:Name="RoomValue" IsReadOnly="True" FontSize="18" BorderThickness="0" Padding="0,8,0,4" Background="Transparent" AutomationProperties.Name="当前房间码或游戏地址"/></StackPanel>
      <Button Grid.Column="1" x:Name="CopyButton" Content="复制" Click="CopyRoom" VerticalAlignment="Center" Margin="12,0,0,0"/>
     </Grid>
-    <TextBlock x:Name="MembersCaption" Text="房间成员" Margin="0,18,0,10" FontWeight="SemiBold" Visibility="Collapsed"/>
+    <TextBlock x:Name="MembersCaption" local:ControlMotion.Reveal="True" Text="房间成员" Margin="0,18,0,10" FontWeight="SemiBold" Visibility="Collapsed"/>
     <ItemsControl x:Name="Members"><ItemsControl.ItemTemplate><DataTemplate><Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding Name}"/><TextBlock Text="{Binding Vendor}" Style="{DynamicResource Hint}" FontSize="10" Margin="0,3,0,0" TextWrapping="Wrap"/></StackPanel><TextBlock Grid.Column="1" Text="{Binding Role}" Foreground="{DynamicResource Muted}" Margin="12,0,0,0"/></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
     <TextBlock x:Name="Feedback" TextWrapping="Wrap" Margin="0,12,0,0" Foreground="{DynamicResource Muted}"/>
    </StackPanel></local:MaterialBorder>

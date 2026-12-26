@@ -15,14 +15,15 @@ public static class ModFiles
         var folder = SafePaths.Under(instance, "mods");
         if (!Directory.Exists(folder)) return [];
         return Directory.EnumerateFiles(folder).Where(p => p.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase))
-            .Select(p => new ModFile(Path.GetFileName(p).Replace(".disabled", ""), p, !p.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase), new FileInfo(p).Length))
+            .Select(p => new ModFile(Path.GetFileName(p.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? p[..^9] : p), p, !p.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase), new FileInfo(p).Length))
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
-    public static void Toggle(string instance, ModFile mod)
+    public static ModFile Toggle(string instance, ModFile mod)
     {
         var path = ExistingPath(instance, mod);
         var target = mod.Enabled ? path + ".disabled" : path[..^9];
         File.Move(path, target); // Refuse to overwrite another copy.
+        return mod with { Path = target, Enabled = !mod.Enabled };
     }
     public static string ExistingPath(string instance, ModFile mod)
     {

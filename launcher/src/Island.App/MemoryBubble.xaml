@@ -1,0 +1,37 @@
+<UserControl x:Class="Island.App.MemoryBubble"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ UseLayoutRounding="True" Focusable="False">
+ <StackPanel Orientation="Horizontal" Margin="8,8,10,12">
+  <Viewbox Width="60" Height="65" VerticalAlignment="Center" Margin="0,0,16,0">
+   <Canvas Width="24" Height="26" RenderOptions.EdgeMode="Aliased">
+    <Path Fill="#724e39" Data="M1 12h22v5h-3v3h-4v3h-3v2H9v-3H6v-3H3v-3H1z" />
+    <Path Fill="#b37b4a" Data="M1 13h11v9H9v-3H5v-3H1z" />
+    <Path Fill="#247650" Data="M1 11h22v4h-4v2h-4v-2h-3v2H9v-3H1z" />
+    <Path Fill="#7fc75b" Data="M1 11h4V9h14v2h4v2H1z" />
+    <Path Fill="#805032" Data="M10 5h3v7h-3z" />
+    <Path Fill="#227653" Data="M5 4h3V1h7v2h3v5H5z" />
+    <Path Fill="#58b957" Data="M5 4h3V1h6v4h-4v2H5z" />
+    <Path Fill="#f8c54c" Data="M18 8h2v2h-2zM2 3h1v1H2zM21 1h1v3h-1zM20 2h3v1h-3z" />
+   </Canvas>
+  </Viewbox>
+  <Grid VerticalAlignment="Center">
+   <Grid.Effect>
+    <DropShadowEffect BlurRadius="10" ShadowDepth="3" Direction="270" Color="#172134" Opacity="0.14"/>
+   </Grid.Effect>
+   <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+           CornerRadius="15" Padding="15,11" MaxWidth="284">
+    <StackPanel>
+     <TextBlock x:Name="Headline" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+     <DockPanel LastChildFill="True">
+      <TextBlock x:Name="Amount" DockPanel.Dock="Right" VerticalAlignment="Bottom" Foreground="{DynamicResource StatusAccent}" FontSize="12" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Description" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,4,0,0"
+                TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+    </StackPanel>
+   </Border>
+   <Path Data="M8,0 L1,7 L8,14" Stroke="{DynamicResource Line}" Fill="{DynamicResource Surface}"
+         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-7,0,0,0"/>
+  </Grid>
+ </StackPanel>
+</UserControl>

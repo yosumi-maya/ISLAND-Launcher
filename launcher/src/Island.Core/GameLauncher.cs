@@ -65,7 +65,7 @@ public static class GameLauncher
         }
     }
 
-    public static LaunchPlan Prepare(string root, ResolvedVersion version, string java, int memoryMb, LaunchIdentity player, string? quickPlayWorld = null, VersionIsolation isolation = VersionIsolation.Auto, JvmSettings? options = null, int javaMajor = 8)
+    public static LaunchPlan Prepare(string root, ResolvedVersion version, string java, int memoryMb, LaunchIdentity player, string? quickPlayWorld = null, VersionIsolation isolation = VersionIsolation.Auto, JvmSettings? options = null, int javaMajor = 8, string? quickPlayServer = null)
     {
         if (memoryMb is < 512 or > 65536) throw new ArgumentException("内存应在 512–65536 MB 之间。");
         if (!File.Exists(java)) throw new FileNotFoundException("Java 程序不存在。", java);
@@ -113,13 +113,32 @@ public static class GameLauncher
             };
             var worldDirectory = quickPlayWorld is null ? null : SafePaths.Under(instance, "saves/" + quickPlayWorld);
             var features = new Dictionary<string, bool>();
-            var supportsQuickPlay = version.Profile["arguments"].Array("game").OfType<JsonObject>()
-                .Any(argument => argument.Array("rules").Any(rule => rule?["features"]?["is_quick_play_singleplayer"]?.GetValue<bool>() == true));
+            bool Supports(string key) => version.Profile["arguments"].Array("game").OfType<JsonObject>()
+                .Any(argument => argument.Array("rules").Any(rule => rule?["features"]?[key]?.GetValue<bool>() == true));
+            var supportsQuickPlay = Supports("is_quick_play_singleplayer");
+            if (Supports("has_quick_plays_support") || supportsQuickPlay || Supports("is_quick_play_multiplayer"))
+            {
+                var quickPlayLog = SafePaths.Under(instance, "quickPlay/island.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(quickPlayLog)!);
+                features["has_quick_plays_support"] = true;
+                replacements["quickPlayPath"] = quickPlayLog;
+            }
+            var legacyServer = new List<string>();
+            if (quickPlayServer is not null)
+            {
+                if (quickPlayWorld is not null || !ServerHistory.TryParse(quickPlayServer, out var host, out var port))
+                    throw new ArgumentException("无效的服务器地址或同时指定了单人世界。");
+                if (Supports("is_quick_play_multiplayer"))
+                {
+                    features["is_quick_play_multiplayer"] = true;
+                    replacements["quickPlayMultiplayer"] = quickPlayServer;
+                }
+                else legacyServer.AddRange(["--server", host, "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            }
             if (quickPlayWorld is not null && supportsQuickPlay && Directory.Exists(worldDirectory))
             {
-                var quickPlayLog = SafePaths.Under(instance, "quickPlay/island.json"); Directory.CreateDirectory(Path.GetDirectoryName(quickPlayLog)!);
-                features["has_quick_plays_support"] = true; features["is_quick_play_singleplayer"] = true;
-                replacements["quickPlaySingleplayer"] = quickPlayWorld; replacements["quickPlayPath"] = quickPlayLog;
+                features["is_quick_play_singleplayer"] = true;
+                replacements["quickPlaySingleplayer"] = quickPlayWorld;
             }
             string Expand(string text)
             {
@@ -175,6 +194,7 @@ public static class GameLauncher
             var game = Arguments(version.Profile["arguments"].Array("game")).ToList();
             if (game.Count == 0) game.AddRange(VersionProfile.SplitArguments(version.Profile.Str("minecraftArguments")).Select(Expand));
             args.AddRange(game);
+            args.AddRange(legacyServer);
             args.AddRange(JvmArguments.Parse(options.ExtraGameArguments, "游戏"));
             var start = new ProcessStartInfo(java) { WorkingDirectory = instance, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };

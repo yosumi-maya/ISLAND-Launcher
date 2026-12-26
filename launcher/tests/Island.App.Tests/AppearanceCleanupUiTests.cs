@@ -18,7 +18,7 @@ internal static class AppearanceCleanupUiTests
             window.Show();T Find<T>(string name)=>(T)window.FindName(name);
             Find<RadioButton>("NavSettings").IsChecked=true;window.UpdateLayout();
             var themes=Find<WrapPanel>("ThemePresetButtons").Children.OfType<Button>().ToArray();
-            themes.Single(b=>b.Tag as string=="#AD526E").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));await Task.Delay(80);
+            themes.Single(b=>b.Tag as string=="#EC4899").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));await Task.Delay(80);
             check((Find<Button>("OpenAppearanceButton").Content as string)!.StartsWith("自定义外观设置"),"Appearance entry uses the requested custom appearance label");
             var choices=Find<WrapPanel>("CardAnimationChoices").Children.OfType<RadioButton>().ToArray();
             check(choices.Select(b=>b.Content as string).SequenceEqual(new[]{"关","悬浮跟随","轻盈上浮"}),"Only the three retained card animation choices are offered");
@@ -35,7 +35,7 @@ internal static class AppearanceCleanupUiTests
             check(border.BorderThickness.Left==1 && ((SolidColorBrush)border.Background).Color==((SolidColorBrush)chooser.FindResource("SelectionBackground")).Color,"Icon selection uses a filled background without a thick selection frame");capture(chooser,"Appearance-Cleanup-Icon-Selection");chooser.Close();
             Find<Button>("OpenAppearanceButton").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));window.UpdateLayout();
             var preview=(AppearancePreview)Find<ContentControl>("AppearancePreviewHost").Content;preview.Highlight(SurfaceArea.Hero);
-            check(Children<Button>(preview).Where(b=>b.Name.StartsWith("Preview")).All(b=>b.BorderThickness.Left==0),"Custom appearance preview does not add a selected-region outline");capture(window,"Appearance-Cleanup-Preview");
+            check(Children<Button>(preview).Where(b=>b.Name.StartsWith("Preview")).Count(b=>b.BorderThickness.Left>0)==1,"Custom appearance preview outlines only the selected region");capture(window,"Appearance-Cleanup-Preview");
         }
         finally{await ((MultiplayerView)window.FindName("MultiplayerPage")).ShutdownAsync();window.Close();ThemeManager.Apply(AppearanceSettings.DefaultColor);AppearanceRenderer.Apply(new LauncherAppearance(),AppearanceSettings.DefaultColor);}
     }

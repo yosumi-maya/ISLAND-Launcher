@@ -5,38 +5,110 @@
  <SolidColorBrush x:Key="OnAccent" Color="White" /><SolidColorBrush x:Key="AccentInk" Color="#28695E" /><SolidColorBrush x:Key="AccentSelectionInk" Color="#28695E" />
  <SolidColorBrush x:Key="WindowBackground" Color="#FFFFFF" /><SolidColorBrush x:Key="SidebarBackground" Color="#F3F4F6" /><SolidColorBrush x:Key="ContentBackground" Color="#F3F4F6" /><SolidColorBrush x:Key="Surface" Color="White" />
  <SolidColorBrush x:Key="AccentSoft" Color="#ECF3F1" /><SolidColorBrush x:Key="AccentSelection" Color="#D3E0DF" /><SolidColorBrush x:Key="HoverBackground" Color="#E6EAEC" /><SolidColorBrush x:Key="StatusAccent" Color="#2D7568" /><SolidColorBrush x:Key="AccentHover" Color="#E6EADF" />
+ <SolidColorBrush x:Key="KeyboardFocus" Color="#31594F" />
  <SolidColorBrush x:Key="SelectionBackground" Color="#ECF3F1" /><SolidColorBrush x:Key="SelectionBorder" Color="#518165" /><SolidColorBrush x:Key="Focus" Color="#638F70" /><SolidColorBrush x:Key="SelectionFill" Color="#AAC6AD" />
  <SolidColorBrush x:Key="HeroBackground" Color="#ECF3F1" /><SolidColorBrush x:Key="HeroSurface" Color="#FFFFFF" /><SolidColorBrush x:Key="HeroBorder" Color="#3B6050" /><SolidColorBrush x:Key="HeroText" Color="#22352E" /><SolidColorBrush x:Key="HeroMuted" Color="#52645C" />
  <SolidColorBrush x:Key="ScrollThumb" Color="#BCC9B6" /><SolidColorBrush x:Key="ScrollHover" Color="#8CA383" />
+ <Color x:Key="AccentInkColor">#28695E</Color><Color x:Key="AccentSoftColor">#ECF3F1</Color><Color x:Key="AccentHoverColor">#DFEAE8</Color>
+ <Color x:Key="AccentTextSelectionColor">#A7C5C0</Color><Color x:Key="CatalogLineColor">#D6DCE2</Color><Color x:Key="CatalogScrollColor">#A7B3BE</Color>
  <Style TargetType="Window"><Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI" /><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource WindowBackground}" /></Style>
  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
  <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource Muted}" /><Setter Property="FontSize" Value="12" /><Setter Property="LineHeight" Value="21" /></Style>
- <Style TargetType="Button"><Setter Property="FocusVisualStyle" Value="{x:Null}" />
+ <Style x:Key="KeyboardFocusVisual" TargetType="Control">
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
+   <Border BorderBrush="{DynamicResource KeyboardFocus}" BorderThickness="2" CornerRadius="9" SnapsToDevicePixels="True">
+    <Border BorderBrush="{DynamicResource Surface}" BorderThickness="1" CornerRadius="7" />
+   </Border>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="SettingsSliderTrack" TargetType="RepeatButton"><Setter Property="Focusable" Value="False" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"><Border Height="2" Background="{DynamicResource Line}" VerticalAlignment="Center" /></Border></ControlTemplate></Setter.Value></Setter></Style>
+ <Style x:Key="SettingsSlider" TargetType="Slider">
+  <Setter Property="Height" Value="26" /><Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" /><Setter Property="Background" Value="Transparent" /><Setter Property="IsMoveToPointEnabled" Value="True" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+   <Grid Background="{TemplateBinding Background}" Margin="6,0"><Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" IsDirectionReversed="False" Orientation="Horizontal">
+    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource SettingsSliderTrack}" /></Track.DecreaseRepeatButton>
+    <Track.Thumb><Thumb Width="12" Height="26"><Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Ellipse x:Name="ThumbDot" Width="10" Height="10" Fill="{DynamicResource Accent}" VerticalAlignment="Center" /></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ThumbDot" Property="Width" Value="12" /><Setter TargetName="ThumbDot" Property="Height" Value="12" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource SettingsSliderTrack}" /></Track.IncreaseRepeatButton>
+   </Track></Grid><ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="{DynamicResource SelectionBackground}" /></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <DataTemplate x:Key="SettingsActionContent">
+  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+   <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+   <Border CornerRadius="4" BorderThickness="1" Padding="5,0" Margin="6,0,0,0" Opacity="0.7" VerticalAlignment="Center"
+    BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+    <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="10" FontWeight="Normal"/>
+   </Border>
+  </StackPanel>
+ </DataTemplate>
+ <Style x:Key="InstanceFavorite" TargetType="CheckBox">
+  <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+   <Border x:Name="FavoriteSurface" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,7">
+    <ContentPresenter VerticalAlignment="Center"/>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsChecked" Value="True"><Setter TargetName="FavoriteSurface" Property="Background" Value="{DynamicResource AccentSoft}"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FavoriteSurface" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style TargetType="Button">
+  <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
   <Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="16,10" /><Setter Property="Cursor" Value="Hand" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="HorizontalContentAlignment" Value="Center" />
-  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Grid><Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" /></Border></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Focus}" /></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource AccentInk}" /></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.4" /><Setter Property="Cursor" Value="Arrow" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="FontWeight" Value="SemiBold" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+   <Border x:Name="B" local:ControlMotion.Fill="{TemplateBinding Background}" CornerRadius="9" local:ControlMotion.Outline="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="local:ControlMotion.Outline" Value="{DynamicResource Focus}" /></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="local:ControlMotion.Outline" Value="{DynamicResource AccentInk}" /></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="local:ControlMotion.Alpha" Value="0.4" /><Setter Property="Cursor" Value="Arrow" /></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style x:Key="TrafficLight" TargetType="Button">
-  <Setter Property="Width" Value="20" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="FontFamily" Value="Segoe UI" /><Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="FocusVisualStyle" Value="{x:Null}" />
+  <Setter Property="Width" Value="24" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="FontFamily" Value="Segoe UI" /><Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-   <Grid Background="Transparent"><Ellipse x:Name="Dot" Width="12" Height="12" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="0.8" /><ContentPresenter x:Name="Glyph" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" /></Grid>
+   <Grid Background="Transparent"><Ellipse x:Name="Dot" Width="12" Height="12" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="0.8" /><ContentPresenter x:Name="Glyph" local:ControlMotion.Alpha="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" /></Grid>
    <ControlTemplate.Triggers>
-    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=StackPanel}}" Value="True"><Setter TargetName="Glyph" Property="Opacity" Value="1" /></DataTrigger>
-    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Glyph" Property="Opacity" Value="1" /></Trigger>
-    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Dot" Property="Opacity" Value="0.65" /></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Dot" Property="Opacity" Value="0.4" /></Trigger>
+    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=StackPanel}}" Value="True"><Setter TargetName="Glyph" Property="local:ControlMotion.Alpha" Value="1" /></DataTrigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Glyph" Property="local:ControlMotion.Alpha" Value="1" /></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Dot" Property="local:ControlMotion.Alpha" Value="0.65" /></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Dot" Property="local:ControlMotion.Alpha" Value="0.4" /></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="Foreground" Value="{DynamicResource OnAccent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter Property="FontWeight" Value="SemiBold" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource PrimaryHover}"/><Setter Property="Foreground" Value="{DynamicResource OnPrimaryHover}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource PrimaryPressed}"/><Setter Property="Foreground" Value="{DynamicResource OnPrimaryPressed}"/></Trigger></Style.Triggers></Style>
  <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource AccentHover}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger></Style.Triggers></Style>
  <Style x:Key="CardFavorite" TargetType="Button" BasedOn="{StaticResource Quiet}"><Setter Property="Foreground" Value="{DynamicResource Muted}" /><Style.Triggers><DataTrigger Binding="{Binding IsFavorite}" Value="True"><Setter Property="Foreground" Value="{DynamicResource AccentInk}" /><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></DataTrigger></Style.Triggers></Style>
- <Style TargetType="TextBox"><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="CaretBrush" Value="{DynamicResource Ink}" /><Setter Property="MinHeight" Value="38" /><Setter Property="UseLayoutRounding" Value="True" /><Setter Property="SnapsToDevicePixels" Value="True" /><Setter Property="ContextMenu" Value="{DynamicResource TextEditingMenu}" /><Setter Property="FocusVisualStyle" Value="{x:Null}" /><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="12,8" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="SelectionBrush" Value="{DynamicResource SelectionFill}" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="7" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}" /></Border><ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.5" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property="AcceptsReturn" Value="True"><Setter Property="VerticalContentAlignment" Value="Top" /></Trigger></Style.Triggers></Style>
+ <Style TargetType="TextBox"><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="CaretBrush" Value="{DynamicResource Ink}" /><Setter Property="MinHeight" Value="38" /><Setter Property="UseLayoutRounding" Value="True" /><Setter Property="SnapsToDevicePixels" Value="True" /><Setter Property="ContextMenu" Value="{DynamicResource TextEditingMenu}" /><Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" /><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="12,8" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="SelectionBrush" Value="{DynamicResource SelectionFill}" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border x:Name="B" local:ControlMotion.Fill="{TemplateBinding Background}" CornerRadius="9" local:ControlMotion.Outline="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}" /></Border><ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="local:ControlMotion.Outline" Value="{DynamicResource KeyboardFocus}" /></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="local:ControlMotion.Alpha" Value="0.5" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property="AcceptsReturn" Value="True"><Setter Property="VerticalContentAlignment" Value="Top" /></Trigger></Style.Triggers></Style>
  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="CornerRadius" Value="12" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="24" /></Style>
- <Style x:Key="Nav" TargetType="RadioButton"><Setter Property="FocusVisualStyle" Value="{x:Null}" /><Setter Property="Foreground" Value="{DynamicResource Muted}" /><Setter Property="Padding" Value="17,13" /><Setter Property="Margin" Value="12,3" /><Setter Property="Cursor" Value="Hand" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Grid><Border x:Name="B" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter /></Border></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource AccentHover}" /></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource AccentSelection}" /><Setter Property="Foreground" Value="{DynamicResource AccentSelectionInk}" /><Setter Property="FontWeight" Value="SemiBold" /></Trigger><MultiTrigger><MultiTrigger.Conditions><Condition Property="IsKeyboardFocused" Value="True" /><Condition Property="IsChecked" Value="False" /></MultiTrigger.Conditions><Setter TargetName="B" Property="Background" Value="{DynamicResource AccentHover}" /></MultiTrigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
- <Style x:Key="Filter" TargetType="RadioButton" BasedOn="{StaticResource Nav}"><Setter Property="Padding" Value="13,7" /><Setter Property="Margin" Value="0,0,6,0" /></Style>
- <Style x:Key="CatalogTab" TargetType="RadioButton" BasedOn="{StaticResource Filter}"><Setter Property="Padding" Value="15,10"/><Setter Property="Margin" Value="0,0,6,0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Grid><Border x:Name="TabBody" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><Border x:Name="ActiveLine" Height="3" VerticalAlignment="Bottom" Background="{DynamicResource Accent}" CornerRadius="1.5" Margin="12,0" Visibility="Collapsed"/></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBody" Property="Background" Value="{DynamicResource AccentHover}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="TabBody" Property="Background" Value="{DynamicResource AccentSoft}"/><Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="FontWeight" Value="SemiBold" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+ <Style x:Key="Nav" TargetType="RadioButton">
+  <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
+  <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  <Setter Property="Padding" Value="16,10" />
+  <Setter Property="Margin" Value="12,2" />
+  <Setter Property="Cursor" Value="Hand" />
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+   <Border x:Name="B" CornerRadius="9" local:ControlMotion.Fill="Transparent" Padding="{TemplateBinding Padding}">
+    <ContentPresenter VerticalAlignment="Center" />
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="local:ControlMotion.Fill" Value="{DynamicResource HoverBackground}" /></Trigger>
+    <Trigger Property="IsChecked" Value="True">
+     <Setter TargetName="B" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentSelection}" />
+     <Setter Property="Foreground" Value="{DynamicResource AccentSelectionInk}" />
+     <Setter Property="FontWeight" Value="SemiBold" />
+    </Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="Filter" TargetType="RadioButton" BasedOn="{StaticResource Nav}"><Setter Property="Padding" Value="12,7" /><Setter Property="Margin" Value="0,0,8,0" /></Style>
+ <Style x:Key="CatalogTab" TargetType="RadioButton" BasedOn="{StaticResource Filter}"><Setter Property="Padding" Value="15,10"/><Setter Property="Margin" Value="0,0,6,0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Grid><Border x:Name="TabBody" local:ControlMotion.Fill="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><Border x:Name="ActiveLine" local:ControlMotion.Reveal="True" Height="3" VerticalAlignment="Bottom" Background="{DynamicResource Accent}" CornerRadius="1.5" Margin="12,0" Visibility="Collapsed"/></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBody" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentHover}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="TabBody" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentSoft}"/><Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
  <Style TargetType="ListBox"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" /></Style>
- <Style x:Key="InstanceCardItem" TargetType="ListBoxItem"><Setter Property="FocusVisualStyle" Value="{x:Null}" /><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,12,12" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Grid local:CardMotion.IsCard="True"><local:MaterialBorder x:Name="B" Background="{DynamicResource Surface}" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource Line}" Area="Instances"><ContentPresenter /></local:MaterialBorder></Grid><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource AccentSoft}" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource AccentInk}" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+ <SolidColorBrush x:Key="InstanceBorder" Color="#D9DCE1" /><SolidColorBrush x:Key="InstanceHoverBorder" Color="#989FA9" />
+ <Style x:Key="InstanceCardItem" TargetType="ListBoxItem"><Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" /><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,12,12" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Grid local:CardMotion.IsCard="True"><local:MaterialBorder x:Name="B" Background="{DynamicResource Surface}" CornerRadius="12" BorderThickness="1" local:ControlMotion.Outline="{DynamicResource InstanceBorder}" Area="Instances"><ContentPresenter /></local:MaterialBorder></Grid><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource AccentSoft}" /><Setter TargetName="B" Property="local:ControlMotion.Outline" Value="{DynamicResource AccentInk}" /></Trigger><MultiTrigger><MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="IsSelected" Value="False"/></MultiTrigger.Conditions><Setter TargetName="B" Property="local:ControlMotion.Outline" Value="{DynamicResource InstanceHoverBorder}"/></MultiTrigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
  <Style x:Key="InstalledModRow" TargetType="ListViewItem">
   <Setter Property="HorizontalContentAlignment" Value="Stretch" />
   <Setter Property="Margin" Value="0,0,4,2" />
@@ -44,13 +116,13 @@
   <Setter Property="Template">
    <Setter.Value>
     <ControlTemplate TargetType="ListViewItem">
-     <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+     <Border x:Name="Row" local:ControlMotion.Fill="Transparent" local:ControlMotion.Outline="Transparent" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
      </Border>
      <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverBackground}" /></Trigger>
-      <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectionBackground}" /></Trigger>
-      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Focus}" /></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="local:ControlMotion.Fill" Value="{DynamicResource HoverBackground}" /></Trigger>
+      <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="local:ControlMotion.Fill" Value="{DynamicResource SelectionBackground}" /></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="local:ControlMotion.Outline" Value="{DynamicResource Focus}" /></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value>
@@ -88,7 +160,7 @@
     <TextBlock FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
      <Run Text="{Binding Title, Mode=OneWay}" /><Run Text="{Binding VersionLabel, Mode=OneWay}" FontWeight="Normal" FontSize="12" Foreground="{DynamicResource Muted}" />
     </TextBlock>
-    <TextBlock Text="{Binding Details}" FontSize="11" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+    <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
    </StackPanel>
    <TextBlock x:Name="ModDisabledBadge" Grid.Column="2" Text="已停用" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed" />
    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0">
@@ -118,16 +190,21 @@
  </DataTemplate>
  <Style x:Key="CatalogResultRow" TargetType="ListBoxItem">
   <Setter Property="Margin" Value="0,0,6,6"/><Setter Property="Padding" Value="12,9"/>
+  <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
   <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Center"/>
-  <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-   <local:MaterialBorder x:Name="Row" Area="Panels" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="9" Padding="{TemplateBinding Padding}">
-    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+   <local:MaterialBorder x:Name="Row" Area="Panels" Background="{DynamicResource Surface}" local:ControlMotion.Outline="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9">
+    <Border x:Name="SelectionSurface" local:ControlMotion.Fill="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+    </Border>
    </local:MaterialBorder>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectionBackground}"/></Trigger>
-    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
-
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="local:ControlMotion.Outline" Value="{DynamicResource AccentInk}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True">
+     <Setter TargetName="SelectionSurface" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentSoft}"/>
+     <Setter TargetName="Row" Property="local:ControlMotion.Outline" Value="{DynamicResource AccentInk}"/>
+    </Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Row" Property="Opacity" Value="0.6"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
@@ -151,9 +228,9 @@
   <Setter Property="MinHeight" Value="38"/>
   <Setter Property="Padding" Value="12,8"/>
   <Setter Property="VerticalContentAlignment" Value="Center"/>
-  <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox">
-   <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+   <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
     <ScrollViewer x:Name="PART_ContentHost"/>
    </Border>
   </ControlTemplate></Setter.Value></Setter>

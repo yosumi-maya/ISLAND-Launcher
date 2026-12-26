@@ -15,6 +15,8 @@ public sealed class DownloadQueue
     public DownloadTask? Current { get; private set; }
     public bool IsBusy => Current is not null;
     public bool HasUnfinishedTasks => tasks.Any(t => t.State is DownloadTaskState.Queued or DownloadTaskState.Running or DownloadTaskState.Pausing or DownloadTaskState.Canceling or DownloadTaskState.Paused);
+    public Predicate<DownloadTask>? CanStart { get; set; }
+    public void RecheckWaiting() => StartPump();
     public event EventHandler? Changed;
     public event Action<DownloadTask>? TaskSettled;
 
@@ -89,12 +91,19 @@ public sealed class DownloadQueue
         return pump;
     }
     private void StartPump() { if (!pumping && !closed) pump = PumpAsync(); }
+    private bool Ready(DownloadTask task)
+    {
+        if (task.State != DownloadTaskState.Queued) return false;
+        if (CanStart?.Invoke(task) != false) return true;
+        task.SetState(DownloadTaskState.Queued, "等待游戏退出", "当前实例正在使用这些文件，退出后将自动继续。");
+        return false;
+    }
     private async Task PumpAsync()
     {
         pumping = true;
         try
         {
-            while (!closed && tasks.FirstOrDefault(t => t.State == DownloadTaskState.Queued) is { } task)
+            while (!closed && tasks.FirstOrDefault(Ready) is { } task)
             {
                 Current = task;
                 using var cancellation = new CancellationTokenSource();

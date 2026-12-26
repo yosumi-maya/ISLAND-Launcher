@@ -50,7 +50,7 @@ public partial class MainWindow
         {
             ActivateGameFolder(folder.Id);
             PageTransitions.EnterFolderResults(InstanceResults);
-            StatusLabel.Text = game is not null ? "●  游戏运行中 · 当前浏览：" + folder.Name : "●  当前游戏目录：" + folder.Name;
+
         }
         catch (Exception ex) { RefreshFolderTabs(); Report(ex); }
     }
@@ -104,7 +104,7 @@ public partial class MainWindow
             var retained = dialog.Result.Select(edit => GameFolder.NormalizePath(edit.Directory)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var folder in state.GameFolders.Where(folder => !retained.Contains(GameFolder.NormalizePath(folder.Directory))).ToArray())
                 state.RemoveGameFolder(folder.Id);
-            store.Save(state); ReloadLibrary(); StatusLabel.Text = "●  目录设置已保存，磁盘文件保留";
+            store.Save(state); ReloadLibrary();
         }
         catch (Exception ex) { Report(ex); }
     }
@@ -120,6 +120,6 @@ public partial class MainWindow
         }
         ActivateGameFolder(first!.Id, reload: true);
         Log($"已连接 {imports.Count} 个游戏目录，当前：{state.ActiveGameFolder.Name}");
-        StatusLabel.Text = $"●  已连接 {imports.Count} 个目录 · 当前：{state.ActiveGameFolder.Name}";
+
     }
 }

@@ -129,30 +129,42 @@ internal static class ContentDownloadUiTests
             await Wait(() => Find<ListBox>(center, "PackResults").Items.Count > 0);
             check(service.SearchRequests == 1 && service.LastFilter?.Kind == ContentKind.Mod, "Entering Mods automatically loads the resource catalog once");
             var provider = Find<ComboBox>(center, "CatalogSourceBox");
-            check(provider.SelectedValue is PackPlatform.All && Find<ComboBox>(center, "PackLoader").SelectedIndex == 0, "Resource searches initially use all sources and all loaders");
+            check(provider.SelectedValue is PackPlatform.All && service.LastFilter?.Minecraft == "1.20.1", "Mod search uses all sources and the current game version");
             provider.SelectedValue = PackPlatform.All;
             await Wait(() => service.LastFilter?.Platform == PackPlatform.All);
             check(provider.Items.Count == 3 && service.LastFilter?.Kind == ContentKind.Mod,
                 "The All source option forwards the selected resource type to the combined search");
             provider.SelectedValue = PackPlatform.Modrinth;
             await Wait(() => service.LastFilter?.Platform == PackPlatform.Modrinth);
+            var categoryBox = Find<ComboBox>(center, "CatalogCategoryBox");
+            check(categoryBox.Items.OfType<CatalogCategory>().Any(category => category.ModrinthSlug == "game-mechanics")
+                && categoryBox.Items.OfType<CatalogCategory>().All(category => category.Label != "自动化"),
+                "The Mods tab offers categories supported by the current source");
+            categoryBox.SelectedItem = categoryBox.Items.OfType<CatalogCategory>().Single(category => category.ModrinthSlug == "technology");
+            await Wait(() => service.LastFilter?.Category?.ModrinthSlug == "technology");
+            provider.SelectedValue = PackPlatform.CurseForge;
+            await Wait(() => service.LastFilter?.Platform == PackPlatform.CurseForge);
+            check(service.LastFilter?.Category?.CurseForgeId == 412 && categoryBox.Items.OfType<CatalogCategory>().Any(category => category.Label == "自动化"),
+                "Changing sources keeps supported selections and offers the new provider's categories");
+            provider.SelectedValue = PackPlatform.Modrinth;
+            await Wait(() => service.LastFilter?.Platform == PackPlatform.Modrinth);
             var targetBox = Find<ComboBox>(center, "ContentTargetBox");
             check(targetBox.Items.Count == 2, "Content downloads offer installed instances across registered folders");
             targetBox.SelectedItem = targetBox.Items.Cast<ContentTarget>().Single(target => target.Loader == "Fabric");
             var versionFilter = Find<ComboBox>(center, "PackGameVersion");
-            check(versionFilter.Text == "全部", "Selecting a resource target does not auto-fill its version or instance name into the search filter");
-            check(Find<ComboBox>(center, "PackLoader").SelectedIndex == 0, "Selecting an install target preserves the all-loader default");
+            check(versionFilter.Text == "1.20.1", "Mod search follows the selected instance version");
+            check(Find<ComboBox>(center, "PackLoader").SelectedItem as string == "Fabric", "Mod search follows the selected loader");
             Find<ComboBox>(center, "PackLoader").SelectedItem = "Fabric";
             await center.SearchAsync(0); window.UpdateLayout();
-            check(service.LastFilter is { Kind: ContentKind.Mod, Minecraft: "", Loader: "fabric" }
-                && Find<ListBox>(center, "PackResults").Items.Cast<PackSearchCard>().Single().Tags.SequenceEqual(new[] { "科技", "性能优化" }), "Mod search defaults to all Minecraft versions while preserving loader and category filters");
+            check(service.LastFilter is { Kind: ContentKind.Mod, Minecraft: "1.20.1", Loader: "fabric" }
+                && Find<ListBox>(center, "PackResults").Items.Cast<PackSearchCard>().Single().Tags.SequenceEqual(new[] { "科技", "性能优化" }), "Mod search uses the target version while preserving loader and category filters");
             versionFilter.Text = "1.19.2";
             targetBox.SelectedItem = targetBox.Items.Cast<ContentTarget>().Single(target => target.Loader == "Vanilla");
-            check(versionFilter.Text == "1.19.2", "Changing the target instance preserves an explicitly entered search version");
+            check(versionFilter.Text == "1.20.1", "Changing the instance removes stale version filters");
             targetBox.SelectedItem = targetBox.Items.Cast<ContentTarget>().Single(target => target.Loader == "Fabric");
             versionFilter.SelectedItem = "全部";
             Click(Find<Button>(center, "NextPage")); await Wait(() => service.LastPage == 1);
-            check(service.LastFilter is { Kind: ContentKind.Mod, Loader: "fabric" }, "Content pagination preserves the applied type and compatibility filters");
+            check(service.LastFilter is { Kind: ContentKind.Mod, Loader: "fabric", Category.ModrinthSlug: "technology" }, "Mod pagination preserves the applied category and loader filter");
             foreach (var size in new[] { (1240d, 830d), (1020d, 700d) })
             {
                 window.Width = size.Item1; window.Height = size.Item2; window.UpdateLayout();
@@ -233,7 +245,18 @@ internal static class ContentDownloadUiTests
             capture(window, "Content-ResourcePacks-1020");
             Find<RadioButton>(center, "ShadersTab").IsChecked = true;
             check(service.LastFilter?.Kind == ContentKind.Shader, "Entering shaders automatically refreshes the correct catalog");
-            Find<ComboBox>(center, "PackLoader").SelectedItem = "Iris";
+            var shaderFormat = Find<ComboBox>(center, "PackLoader");
+            await Task.Delay(180);
+            window.UpdateLayout();
+            var formatLabel = Children<TextBlock>(shaderFormat).Single(text => text.Text == "全部光影格式");
+            var fullLabel = new TextBlock { Text = formatLabel.Text, FontSize = formatLabel.FontSize, FontFamily = formatLabel.FontFamily, TextWrapping = TextWrapping.NoWrap };
+            fullLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var sort = Find<ComboBox>(center, "PackSortBox");
+            check(formatLabel.TextWrapping == TextWrapping.NoWrap && formatLabel.ActualWidth >= fullLabel.DesiredSize.Width - 1
+                && Math.Abs(shaderFormat.ActualHeight - sort.ActualHeight) < 1 && shaderFormat.TranslatePoint(new Point(), window).Y == sort.TranslatePoint(new Point(), window).Y,
+                "The full shader format label fits on one line and aligns with sorting at the minimum window size");
+            capture(window, "Content-Shaders-All-Formats-1020");
+            shaderFormat.SelectedItem = "Iris";
             check(versionFilter.Text == "全部", "Shaders default to the visible All versions option");
             await center.SearchAsync(0);
             check(service.LastFilter is { Kind: ContentKind.Shader, Loader: "iris" } && center.FindName("ContentTargetHint") is null, "Shader downloads filter Iris without the removed target explanation");
@@ -267,6 +290,21 @@ internal static class ContentDownloadUiTests
             Find<RadioButton>(center, "PacksTab").IsChecked = true;
             check(Find<StackPanel>(center, "ContentTargetPanel").Visibility == Visibility.Collapsed && Find<ComboBox>(center, "PackLoader").Items.Count == 4 && versionFilter.Text == "全部",
                 "Returning to modpacks restores its original filters and hides the content target selector");
+            Find<RadioButton>(center, "ModsTab").IsChecked = true;
+            var library = Find<ListBox>(window, "InstanceList");
+            foreach (var label in new[] { "Vanilla", "Fabric" })
+            {
+                Find<RadioButton>(window, "NavLibrary").IsChecked = true;
+                library.SelectedItem = library.Items.Cast<InstanceCard>().Single(card => card.Instance.Loader == label);
+                Find<RadioButton>(window, "NavDownloads").IsChecked = true;
+                await Wait(() => targetBox.SelectedItem is ContentTarget chosen && chosen.Loader == label);
+                check(((InstanceCard)library.SelectedItem).Key == ((ContentTarget)targetBox.SelectedItem).Key,
+                    "Download destination follows the newly selected " + label + " instance");
+            }
+            center.FindDependency(originalTarget.Key, "fabric-api");
+            await Wait(() => service.LastFilter?.Query == "fabric-api");
+            check(service.LastFilter is { Minecraft: "1.20.1", Loader: "fabric" } && ((ContentTarget)targetBox.SelectedItem).Key == originalTarget.Key,
+                "Recovery action searches for a dependency using the failed instance and its compatible filters");
         }
         finally { await center.ShutdownAsync(); window.Close(); }
     }

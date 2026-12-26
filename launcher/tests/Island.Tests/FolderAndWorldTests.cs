@@ -64,6 +64,8 @@ internal static class FolderAndWorldTests
         writer.Write((byte)10); Text(""); writer.Write((byte)10); Text("Data");
         writer.Write((byte)8); Text("LevelName"); Text(name);
         writer.Write((byte)4); Text("LastPlayed"); Span<byte> time = stackalloc byte[8]; BinaryPrimitives.WriteInt64BigEndian(time, played.ToUnixTimeMilliseconds()); writer.Write(time);
+        writer.Write((byte)3); Text("GameType"); writer.Write(new byte[] { 0, 0, 0, 1 });
+        writer.Write((byte)10); Text("Version"); writer.Write((byte)8); Text("Name"); Text("1.21.1"); writer.Write((byte)0);
         // Nested values must not overwrite the world's own last-played value.
         writer.Write((byte)10); Text("Player"); writer.Write((byte)4); Text("LastPlayed"); writer.Write(new byte[] { 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }); writer.Write((byte)0);
         writer.Write((byte)0); writer.Write((byte)0); return path;

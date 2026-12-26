@@ -3,6 +3,7 @@ using System.Windows;
 using Microsoft.VisualBasic.FileIO;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using BlockDock.Core;
 using Island.Core;
 using Microsoft.Win32;
@@ -15,8 +16,8 @@ public sealed class ModManagerPage : FormPage
     private readonly bool sharedDirectory;
     private CancellationTokenSource? downloadLookup;
     private readonly ListView mods = new() { Name = "ModsList", SelectionMode = SelectionMode.Extended };
-    private readonly TextBox search = new() { Name = "ModSearchBox", ToolTip = "搜索模组名称、版本或文件名", Padding = new Thickness(12, 8, 12, 8) };
-    private readonly ComboBox filter = new() { Name = "ModFilterBox", ItemsSource = new[] { "全部模组", "已启用", "已停用" }, SelectedIndex = 0, MinWidth = 115 };
+    private readonly TextBox search = new() { Name = "ModSearchBox", ToolTip = "搜索模组名称、中文名、ID 或文件名", Padding = new Thickness(12, 8, 12, 8) };
+    private readonly ComboBox filter = new() { Name = "ModFilterBox", ItemsSource = new[] { "全部模组", "已启用", "已停用", "最近安装", "最近更新", "异常模组" }, SelectedIndex = 0, MinWidth = 115 };
     private readonly TextBlock summary = new() { Name = "ModSummary", Margin = new Thickness(0, 12, 0, 0) };
     private readonly TextBlock status = new() { Name = "ModStatus", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button allMods;
@@ -48,7 +49,7 @@ public sealed class ModManagerPage : FormPage
         searchPanel.Children.Add(search);
         var placeholder = new TextBlock
         {
-            Text = "搜索模组名称、版本或文件名…", IsHitTestVisible = false,
+            Text = "搜索模组名称、中文名、ID 或文件名…", IsHitTestVisible = false,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(13, 0, 0, 0)
         };
         placeholder.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -105,7 +106,8 @@ public sealed class ModManagerPage : FormPage
     {
         var files = ModFiles.List(directory);
         metadataScan?.Cancel();
-        all = files.Select(ModListRow.Fallback).ToArray();
+        var previous = all.ToDictionary(row => row.File.Path, StringComparer.OrdinalIgnoreCase);
+        all = files.Select(file => previous.TryGetValue(file.Path, out var row) ? row with { File = file } : ModListRow.Fallback(file)).ToArray();
         ApplyFilter();
         if (files.Count > 0) _ = ReadMetadataAsync(files);
     }
@@ -118,26 +120,81 @@ public sealed class ModManagerPage : FormPage
             var rows = await Task.Run(() => files.Select(file =>
             {
                 scan.Token.ThrowIfCancellationRequested();
-                return ModListRow.Read(file);
+                return ModListRow.Cached(file);
             }).ToArray(), scan.Token);
             if (scan.IsCancellationRequested) return;
-            all = rows.OrderBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            all = WithIssues(rows).OrderBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
             ApplyFilter();
         }
         catch (OperationCanceledException) { }
         finally { if (metadataScan == scan) metadataScan = null; }
     }
-    private void ApplyFilter()
+    private static IEnumerable<ModListRow> WithIssues(IReadOnlyList<ModListRow> rows)
     {
-        var selected = mods.SelectedItems.Cast<ModListRow>().Select(row => row.File.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var duplicates = rows.Where(row => row.File.Enabled).SelectMany(row => row.Ids)
+            .GroupBy(id => id, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            var duplicate = row.File.Enabled ? row.Ids.FirstOrDefault(duplicates.Contains) : null;
+            yield return duplicate == row.Duplicate ? row : row with { Duplicate = duplicate };
+        }
+    }
+
+    private void ToggleFiles(IEnumerable<ModFile> files)
+    {
+        var changed = new Dictionary<string, ModFile>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var file in files)
+            {
+                var renamed = ModFiles.Toggle(directory, file);
+                changed.Add(file.Path, renamed);
+                ModListRow.RememberRename(file, renamed);
+            }
+        }
+        catch { Reload(); throw; }
+        all = WithIssues(all.Select(row => changed.TryGetValue(row.File.Path, out var renamed)
+            ? row with { File = renamed } : row).ToArray()).ToArray();
+        ApplyFilter(changed);
+        if (metadataScan is not null)
+        {
+            metadataScan.Cancel();
+            _ = ReadMetadataAsync(all.Select(row => row.File).ToArray());
+        }
+    }
+
+    private static ScrollViewer? ScrollHost(DependencyObject element)
+    {
+        if (element is ScrollViewer host) return host;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            if (ScrollHost(VisualTreeHelper.GetChild(element, i)) is { } child) return child;
+        return null;
+    }
+
+    private void ApplyFilter(Dictionary<string, ModFile>? changed = null)
+    {
+        var scroll = ScrollHost(mods);
+        var offset = scroll?.VerticalOffset ?? 0;
+        var selected = mods.SelectedItems.Cast<ModListRow>()
+            .Select(row => changed?.GetValueOrDefault(row.File.Path)?.Path ?? row.File.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var query = search.Text.Trim();
-        var visible = all.Where(row =>
-            (filter.SelectedIndex == 0 || row.File.Enabled == (filter.SelectedIndex == 1))
+        var ordered = filter.SelectedIndex switch
+        {
+            3 => all.OrderByDescending(row => row.Installed).AsEnumerable(),
+            4 => all.OrderByDescending(row => row.Updated),
+            _ => all
+        };
+        var visible = ordered.Where(row =>
+            (filter.SelectedIndex switch { 1 => row.File.Enabled, 2 => !row.File.Enabled, 5 => row.Issue.Length > 0, _ => true })
             && (row.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || row.File.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || row.SearchNames.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || row.Details.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || row.VersionLabel.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
         mods.ItemsSource = visible;
         foreach (var row in visible.Where(row => selected.Contains(row.File.Path))) mods.SelectedItems.Add(row);
+        if (offset > 0 && scroll != null) scroll.ScrollToVerticalOffset(offset);
         allMods.Content = $"全部 ({all.Count})";
         summary.Text = $"显示 {visible.Length} / 共 {all.Count} 个模组 · {all.Count(row => row.File.Enabled)} 个已启用 · 按 Ctrl / Shift 可多选";
         empty.Text = all.Count == 0 ? "此实例还没有模组" : "没有符合条件的模组";
@@ -149,10 +206,9 @@ public sealed class ModManagerPage : FormPage
         if (selected.Length == 0) { status.Text = enabled ? "请选择要启用的模组。" : "请选择要停用的模组。"; return; }
         Try(() =>
         {
-            foreach (var file in selected) ModFiles.Toggle(directory, file);
+            ToggleFiles(selected);
             status.Text = $"已{(enabled ? "启用" : "停用")} {selected.Length} 个所选模组。";
         });
-        Reload();
     }
     private async void ModRowAction(object sender, RoutedEventArgs e)
     {
@@ -169,8 +225,7 @@ public sealed class ModManagerPage : FormPage
             case "toggle":
                 Try(() =>
                 {
-                    ModFiles.Toggle(directory, row.File);
-                    Reload();
+                    ToggleFiles([row.File]);
                     status.Text = (row.File.Enabled ? "已停用 " : "已启用 ") + row.Title;
                 });
                 break;
@@ -224,7 +279,8 @@ public sealed class ModManagerPage : FormPage
         try { FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException); }
         catch (OperationCanceledException) { return; }
         if (File.Exists(path)) throw new IOException("模组文件未删除。");
-        Reload();
+        if (metadataScan is not null) Reload();
+        else { all = WithIssues(all.Where(item => item.File.Path != path).ToArray()).ToArray(); ApplyFilter(); }
         status.Text = $"已将「{row.Title}」移到回收站。";
     }
 

@@ -18,6 +18,7 @@ public sealed record ContentTarget(string GameDirectory, string InstanceId, stri
 public sealed record ContentFilter(ContentKind Kind, string Query = "", string Minecraft = "", string Loader = "", PackSort Sort = PackSort.Relevance)
 {
     public PackPlatform Platform { get; init; } = PackPlatform.Modrinth;
+    public CatalogCategory? Category { get; init; }
 }
 public sealed record ContentFile(string ProjectId, string VersionId, ContentKind Kind, string Name, string FileName, string Url, long Size, string Sha1, string Sha512)
 {
@@ -69,11 +70,18 @@ public sealed class ContentDownloads(Func<AppSettings, DownloadClient>? networkF
         var facets = new List<string[]> { new[] { "project_type:" + Slug(filter.Kind) } };
         if (filter.Minecraft.Length > 0) facets.Add(["versions:" + filter.Minecraft]);
         if (filter.Loader.Length > 0) facets.Add(["categories:" + filter.Loader]);
+        if (filter.Category is { } category)
+        {
+            if (filter.Kind != ContentKind.Mod || !category.Supports(PackPlatform.Modrinth))
+                throw new ArgumentException("Modrinth 不支持所选类型。", nameof(filter));
+            facets.Add(["categories:" + category.ModrinthSlug]);
+        }
         return Query("https://api.modrinth.com/v2/search", new() { ["query"] = filter.Query, ["facets"] = JsonSerializer.Serialize(facets), ["limit"] = "20", ["offset"] = (page * 20).ToString(CultureInfo.InvariantCulture),
             ["index"] = filter.Sort switch { PackSort.Downloads => "downloads", PackSort.Updated => "updated", PackSort.Newest => "newest", _ => "relevance" } });
     }
     public async Task<CatalogSearchPage> SearchAsync(AppSettings settings, ContentFilter filter, int page, CancellationToken token)
     {
+        if (filter.Category is not null && filter.Kind != ContentKind.Mod) throw new ArgumentException("此资源页不支持类型筛选。", nameof(filter));
         if (filter.Platform == PackPlatform.All)
         {
             if (page is < 0 or >= 500) throw new ArgumentOutOfRangeException(nameof(page));
@@ -83,7 +91,9 @@ public sealed class ContentDownloads(Func<AppSettings, DownloadClient>? networkF
                 catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or InvalidOperationException)
                 { return new([], page, 0, false, [platform + " 暂时不可用：" + ex.Message]); }
             }
-            var results = await Task.WhenAll(SearchPlatform(PackPlatform.Modrinth), SearchPlatform(PackPlatform.CurseForge));
+            var platforms = new[] { PackPlatform.Modrinth, PackPlatform.CurseForge }.Where(platform => filter.Category?.Supports(platform) != false).ToArray();
+            if (platforms.Length == 0) return new([], page, 0, false, ["没有支持所选类型的下载来源。"]);
+            var results = await Task.WhenAll(platforms.Select(SearchPlatform));
             token.ThrowIfCancellationRequested();
             var mergedProjects = Enumerable.Range(0, results.Max(result => result.Projects.Count))
                 .SelectMany(index => results.Where(result => result.Projects.Count > index).Select(result => result.Projects[index]));
@@ -97,6 +107,8 @@ public sealed class ContentDownloads(Func<AppSettings, DownloadClient>? networkF
             return new(mergedProjects.ToArray(), page, results.Sum(result => result.Total),
                 page < 499 && results.Any(result => result.HasNext), results.SelectMany(result => result.Notices).ToArray());
         }
+        if (filter.Category is { } category && !category.Supports(filter.Platform))
+            return new([], page, 0, false, [$"{filter.Platform} 不支持「{category.Label}」分类。"]);
         if (filter.Platform == PackPlatform.CurseForge)
         {
             using var cf = new CurseForgeContentDownloads(settings, Network(settings));
@@ -245,8 +257,11 @@ public sealed class ContentDownloads(Func<AppSettings, DownloadClient>? networkF
         if (older is not null) throw new IOException("已安装该资源的其他版本，未添加重复文件：" + Path.GetFileName(older.Path) + "。请先移除旧版本，或在安装清单中取消勾选此前置。");
         using var network = Network(settings); var staged = new List<(ContentFile File, string Cache, string Target)>();
         var recorded = new List<ContentFile>();
+        var totalBytes = requested.Sum(f => f.Size);
+        long finished = 0;
         for (var i = 0; i < requested.Count; i++)
         {
+            if (i > 0) finished += requested[i - 1].Size;
             var file = requested[i]; var target = Destination(plan.Target, file);
             var existing = inspection.FirstOrDefault(match => match.ProjectId == file.ProjectId && match.Confirmed);
             if (existing is not null && await DownloadClient.ValidAsync(existing.Path, new TransferFile(existing.Path, [file.Url], file.Size, file.Sha1, EmptyHash(file.Sha512)), token))
@@ -264,8 +279,11 @@ public sealed class ContentDownloads(Func<AppSettings, DownloadClient>? networkF
             }
             var projectCacheId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.ProjectId)))[..16];
             var cache = SafePaths.Under(plan.Target.RuntimeDirectory, ".island/content-downloads/" + (file.Sha512.Length > 0 ? file.Sha512 : file.Sha1) + "-" + projectCacheId + ".cache");
-            await network.DownloadAsync(transfer with { Path = cache }, token, _ => progress.Report(new("下载资源", file.FileName, i, requested.Count, network.Bytes, network.Speed)));
-            staged.Add((file, cache, target)); progress.Report(new("校验资源", file.FileName, i + 1, requested.Count, network.Bytes, network.Speed));
+            await network.DownloadAsync(transfer with { Path = cache }, token, onFilePosition: position =>
+                progress.Report(new("下载资源", file.FileName, i, requested.Count, network.Bytes, network.Speed)
+                    { TotalBytes = totalBytes, CompletedBytes = finished + position }));
+            staged.Add((file, cache, target)); progress.Report(new("校验资源", file.FileName, i + 1, requested.Count, network.Bytes, network.Speed)
+                { TotalBytes = totalBytes, CompletedBytes = finished + file.Size });
         }
         token.ThrowIfCancellationRequested(); ValidateTarget(plan.Target);
         var committed = new List<string>(); var temporary = SafePaths.Under(plan.Target.RuntimeDirectory, ".island/content.json.tmp");

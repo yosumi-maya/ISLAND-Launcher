@@ -53,10 +53,18 @@ internal static class MemoryOrderUiTests
             check(cleanups==2 && log.Text.Contains("已取消管理员授权") && log.Text.IndexOf("内存清理已结束",StringComparison.Ordinal)<log.Text.IndexOf("错误：",StringComparison.Ordinal),"Declined elevation is resolved first and then the existing launch flow continues");
             fails=true;log.Clear();Click(launch);await Wait(()=>dialogs==2 && !panel.IsVisible);
             check(cleanups==3 && log.Text.Contains("fixture cleanup failure") && log.Text.IndexOf("内存清理已结束",StringComparison.Ordinal)<log.Text.IndexOf("错误：",StringComparison.Ordinal),"Cleanup failure is reported before later preparation and keeps its existing fallback policy");
-            var option=(CheckBox)window.FindName("CleanMemoryBeforeLaunchBox");option.IsChecked=false;option.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            void SetPreLaunchCleanup(bool enabled)
+            {
+                ((RadioButton)window.FindName("NavSettings")).IsChecked = true;
+                window.SelectSettingsSection(2);
+                ((CheckBox)window.FindName("CleanMemoryBeforeLaunchBox")).IsChecked = enabled;
+                Click((Button)window.FindName("SaveSettingsButton"));
+                ((RadioButton)window.FindName("NavLibrary")).IsChecked = true;
+            }
+            SetPreLaunchCleanup(false);
             log.Clear();Click(launch);await Wait(()=>dialogs==3 && !panel.IsVisible);
             check(cleanups==3 && log.Text.Contains("启动前内存清理未启用"),"Disabling cleanup skips the cleaner and proceeds directly to normal preparation");
-            option.IsChecked=true;option.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));fails=false;outcome=MemoryCleanupOutcome.Completed;
+            SetPreLaunchCleanup(true);fails=false;outcome=MemoryCleanupOutcome.Completed;
             gate=new(TaskCreationOptions.RunContinuationsAsynchronously);
             var continueButton = (Button)window.FindName("ContinueButton");
             await Program.WaitUntil(() => continueButton.IsEnabled, "Continue did not become available after loading the save");

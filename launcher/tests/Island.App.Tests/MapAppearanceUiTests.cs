@@ -10,6 +10,9 @@ using Island.Core;
 
 internal static class MapAppearanceUiTests
 {
+    private static void SaveAppearance(MainWindow window) =>
+        ((Button)window.FindName("SaveAppearanceButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
     private static T Find<T>(FrameworkElement parent, string name) => (T)parent.FindName(name);
     private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
     {
@@ -65,7 +68,7 @@ internal static class MapAppearanceUiTests
             await Wait(() => preview.RenderContext.Current.RecentMap.ForegroundColor == "#FFFFFF" && preview.RenderContext.Current.RecentMap.ImagePath == imagePath);
             check(store.Load().Appearance.RecentMap.ForegroundColor == "" && AppearanceRenderer.Current.RecentMap.ImagePath == ""
                 && preview.RenderContext.Current.Hero == heroBefore, "Map appearance edits remain in the miniature until saved and do not change the parent hero");
-            Click(editor, "保存外观设置");
+            SaveAppearance(window);
             var ownedImage = store.Load().Appearance.RecentMap.ImagePath;
             check(store.Load().Appearance.RecentMap is { ForegroundColor: "#FFFFFF", Opacity: .82 } && Path.GetDirectoryName(ownedImage) == Path.Combine(store.DirectoryPath, "Backgrounds")
                 && File.ReadAllBytes(ownedImage).SequenceEqual(File.ReadAllBytes(imagePath))
@@ -75,7 +78,7 @@ internal static class MapAppearanceUiTests
             foreach (var material in new[] { SurfaceMaterial.Solid, SurfaceMaterial.Gaussian, SurfaceMaterial.LiquidGlass })
             {
                 Children<RadioButton>(editor).Single(button => button.Tag is SurfaceMaterial value && value == material).IsChecked = true;
-                Click(editor, "保存外观设置"); Find<RadioButton>(window, "NavLibrary").IsChecked = true; window.UpdateLayout(); await Task.Delay(120);
+                SaveAppearance(window); Find<RadioButton>(window, "NavLibrary").IsChecked = true; window.UpdateLayout(); await Task.Delay(120);
                 var rootVisual = (FrameworkElement)window.Content;
                 var bitmap = new RenderTargetBitmap((int)rootVisual.ActualWidth, (int)rootVisual.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(rootVisual);
                 var point = map.TransformToAncestor(rootVisual).Transform(new Point(map.ActualWidth - 20, map.ActualHeight - 20));
@@ -101,13 +104,13 @@ internal static class MapAppearanceUiTests
             Control<CheckBox>(editor, "AutoSurfaceForeground").IsChecked = true;
             await Wait(() => preview.RenderContext.Current.RecentMap.ForegroundColor == "");
             check(!Control<TextBox>(editor, "SurfaceForegroundBox").IsEnabled, "Map text can independently return to automatic theme contrast");
-            Click(editor, "白色文字"); Click(editor, "保存外观设置");
+            Click(editor, "白色文字"); SaveAppearance(window);
             var restored = new MainWindow(store, javaRuntimes: cache) { Owner = owner, Left = -16000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
             restored.Show(); restored.UpdateLayout();
             check(AppearanceRenderer.Current.RecentMap.ForegroundColor == "#FFFFFF" && AppearanceRenderer.Current.RecentMap.ImagePath == ownedImage
                 && ((SolidColorBrush)Find<TextBlock>(restored, "RecentWorldName").Foreground).Color == Colors.White,
                 "A reopened launcher restores the map-card text and owned image after the original image is removed"); restored.Close();
-            Click(editor, "重置此区域"); Click(editor, "保存外观设置");
+            Click(editor, "重置此区域"); SaveAppearance(window);
             check(store.Load().Appearance.RecentMap == new SurfaceAppearance() && store.Load().Appearance.Hero == heroBefore,
                 "Resetting the map card clears only its independent overrides");
         }

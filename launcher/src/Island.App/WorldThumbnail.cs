@@ -4,7 +4,7 @@ namespace Island.App;
 
 internal static class WorldThumbnail
 {
-    public static BitmapSource? Load(string? path)
+    public static BitmapSource? Load(string? path, int width = 320)
     {
         if (path is null) return null;
         try
@@ -15,7 +15,7 @@ internal static class WorldThumbnail
             var frame = decoder.Frames[0];
             if (frame.PixelWidth > 4096 || frame.PixelHeight > 4096) return null;
             stream.Position = 0;
-            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = 320; image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
+            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = width; image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or FileFormatException or System.Runtime.InteropServices.COMException) { return null; }
     }

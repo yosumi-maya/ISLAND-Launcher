@@ -19,6 +19,8 @@ public sealed class LauncherState
     public LauncherAppearance Appearance { get; set; } = new();
     public int MemoryMb { get; set; } = 4096;
     public bool AutoMemory { get; set; } = true;
+    public GameWindowMode GameWindow { get; set; }
+    public bool RestoreAfterPlay { get; set; } = true;
     public bool CleanMemoryBeforeLaunch { get; set; }
     public JvmSettings Jvm { get; set; } = new();
     public DownloadSource Source { get; set; } = DownloadSource.Auto;
@@ -145,6 +147,8 @@ public sealed class GameFolder
     }
 }
 
+public enum GameWindowMode { Visible, Minimize, Tray }
+
 public sealed class InstancePreferences
 {
     public string DisplayName { get; set; } = "";
@@ -152,6 +156,8 @@ public sealed class InstancePreferences
     public byte[]? IconPng { get; set; }
     public bool Favorite { get; set; }
     public DateTimeOffset? LastPlayed { get; set; }
+    public string? PinnedWorld { get; set; }
+    public string? LastServer { get; set; }
     public double PlayedMinutes { get; set; }
     public int? MemoryMb { get; set; }
     // null inherits the launcher setting; an empty string explicitly requests automatic selection.

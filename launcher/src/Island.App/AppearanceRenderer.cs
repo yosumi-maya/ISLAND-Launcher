@@ -32,8 +32,14 @@ public sealed class AppearanceRenderContext
     public void Apply(LauncherAppearance options, string themeColor)
     {
         var next = options.Normalize();
-        if (ThemeColor != themeColor || Current.Window.ImagePath != next.Window.ImagePath || Current.Hero.ImagePath != next.Hero.ImagePath || Current.RecentMap.ImagePath != next.RecentMap.ImagePath || Current.Hero.Color != next.Hero.Color || Current.Hero.DefaultIllustration != next.Hero.DefaultIllustration)
-        { Scenes.Clear(); Blurred.Clear(); }
+        var windowChanged = Current.Window.ImagePath != next.Window.ImagePath;
+        var mapChanged = Current.RecentMap.ImagePath != next.RecentMap.ImagePath;
+        var heroChanged = Current.Hero.ImagePath != next.Hero.ImagePath || (next.Hero.ImagePath.Length == 0
+            && (ThemeColor != themeColor || Current.Hero.Color != next.Hero.Color || Current.Hero.DefaultIllustration != next.Hero.DefaultIllustration));
+        if (windowChanged) Scenes.Remove(nameof(SurfaceArea.Window));
+        if (mapChanged) Scenes.Remove(nameof(SurfaceArea.RecentMap));
+        if (heroChanged) Scenes.Remove(nameof(SurfaceArea.Hero));
+        if (windowChanged || mapChanged || heroChanged) Blurred.Clear();
         var paletteChanged = ThemeColor != themeColor || Current.DarkTheme != next.DarkTheme;
         Current = next;
         glassSurfaces.Clear(); compositeSurfaces.Clear();
@@ -212,7 +218,14 @@ public sealed class AppearanceRenderContext
         if (Scenes.TryGetValue(key, out var cached)) return cached;
         if (style.ImagePath.Length > 0)
         {
-            try { var image = BackgroundImages.Load(style.ImagePath); Scenes[key] = image; return image; }
+            try
+            {
+                var image = BackgroundImages.Load(style.ImagePath);
+                if (area == SurfaceArea.Window && Path.GetFileName(style.ImagePath) == AppearancePresets.GlassBackgroundName)
+                    image = ToneGlassWallpaper(image);
+                Scenes[key] = image;
+                return image;
+            }
             catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or InvalidOperationException or FormatException or UnauthorizedAccessException)
             { ImageWarning = "背景图片无法读取，已使用主题背景。"; }
         }
@@ -224,6 +237,18 @@ public sealed class AppearanceRenderContext
         grid.Measure(new Size(1000, 200)); grid.Arrange(new Rect(0, 0, 1000, 200));
         var bitmap = new RenderTargetBitmap(1000, 200, 96, 96, PixelFormats.Pbgra32); bitmap.Render(grid); bitmap.Freeze();
         Scenes[key] = bitmap; return bitmap;
+    }
+    private static BitmapSource ToneGlassWallpaper(BitmapSource image)
+    {
+        // Tone only the bundled glass wallpaper. The same image feeds the window and its refracted surfaces.
+        return GlassMaterial.Snapshot(new Size(image.PixelWidth, image.PixelHeight), 0, dc =>
+        {
+            var bounds = new Rect(0, 0, image.PixelWidth, image.PixelHeight);
+            dc.DrawImage(image, bounds);
+            dc.PushOpacity(.36);
+            dc.DrawRectangle(Brushes.Black, null, bounds);
+            dc.Pop();
+        });
     }
     private BitmapSource Blur(BitmapSource scene, int radius)
     {

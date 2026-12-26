@@ -33,7 +33,12 @@ public class FormPage : UserControl, IDisposable
         scroll = new ScrollViewer { Content = Body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(scroll, 1); layout.Children.Add(scroll); Content = layout;
     }
-    public void Close() => CloseRequested?.Invoke(this, EventArgs.Empty);
+    public void Close()
+    {
+        if (CanClose()) CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+    protected virtual bool CanClose() => true;
+    protected void ReleaseBody() => scroll.Content = null;
     public void Dispose()
     {
         if (IsDisposed) return;

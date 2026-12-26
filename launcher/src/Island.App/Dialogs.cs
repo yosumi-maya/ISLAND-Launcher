@@ -39,6 +39,7 @@ public class FormWindow : Window
         var scroll = new ScrollViewer { Content = Body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; Grid.SetRow(scroll, 1); root.Children.Add(scroll);
         var frame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = root };
         frame.SetResourceReference(Border.BackgroundProperty, "WindowBackground"); frame.SetResourceReference(Border.BorderBrushProperty, "Line"); Content = frame;
+        Loaded += (_, _) => ControlMotion.Fade(frame, .25);
     }
     protected void Label(string text) => Body.Children.Add(new TextBlock { Text = text, Margin = new Thickness(0, 14, 0, 8) });
     protected void KeepActionsVisible()

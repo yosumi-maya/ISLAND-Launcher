@@ -21,7 +21,7 @@ internal sealed class CurseForgeContentDownloads(AppSettings settings, DownloadC
             "forge" => LoaderKind.Forge, "fabric" => LoaderKind.Fabric, "neoforge" => LoaderKind.NeoForge,
             "" => null, _ => throw new InvalidOperationException("此 CurseForge 加载器筛选暂不支持，请选择全部加载器。")
         } : null;
-        return new(filter.Query, filter.Minecraft, PackPlatform.CurseForge, loader, filter.Sort);
+        return new(filter.Query, filter.Minecraft, PackPlatform.CurseForge, loader, filter.Sort) { Category = filter.Category };
     }
 
     public Task<CatalogSearchPage> SearchAsync(ContentFilter filter, int page, CancellationToken token)

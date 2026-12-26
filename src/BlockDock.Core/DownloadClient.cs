@@ -163,7 +163,17 @@ public sealed class DownloadClient : IDisposable
         return ["https://edge.forgecdn.net" + path, "https://mediafilez.forgecdn.net" + path];
     }
 
+    // A launch repair and an install can both need the same library or asset and its .part file.
+    private static readonly SemaphoreSlim[] WriteGates = Enumerable.Range(0, 1024).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     public async Task DownloadAsync(TransferFile file, CancellationToken token, Action<long>? onBytes = null, Action<long>? onFilePosition = null)
+    {
+        var gate = WriteGates[StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(file.Path)) & (WriteGates.Length - 1)];
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try { await DownloadExclusiveAsync(file, token, onBytes, onFilePosition).ConfigureAwait(false); }
+        finally { gate.Release(); }
+    }
+
+    private async Task DownloadExclusiveAsync(TransferFile file, CancellationToken token, Action<long>? onBytes, Action<long>? onFilePosition)
     {
         if (await ValidAsync(file.Path, file, token)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(file.Path)!);
@@ -252,19 +262,26 @@ public sealed class DownloadClient : IDisposable
     {
         var list = files.GroupBy(f => Path.GetFullPath(f.Path), StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         int done = 0;
+        long completedBytes = 0;
+        long? totalBytes = list.All(f => f.Size is >= 0) ? list.Sum(f => f.Size!.Value) : null;
+        InstallProgress Snapshot(string name) => new(stage, name, Volatile.Read(ref done), list.Count, Bytes, Speed)
+            { TotalBytes = totalBytes, CompletedBytes = Interlocked.Read(ref completedBytes) };
         using var failureCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         ExceptionDispatchInfo? failure = null;
         try { await Parallel.ForEachAsync(list, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(settings.ParallelDownloads, 1, 32), CancellationToken = failureCancellation.Token }, async (file, ct) =>
         {
-            long last = 0;
+            long last = 0, seen = 0;
             try
             {
-                await DownloadAsync(file, ct, _ =>
+                await DownloadAsync(file, ct, onFilePosition: position =>
                 {
+                    Interlocked.Add(ref completedBytes, position - seen); seen = position;
                     var now = Environment.TickCount64;
-                    if (now - Interlocked.Read(ref last) > 160) { Interlocked.Exchange(ref last, now); progress?.Report(new(stage, Path.GetFileName(file.Path), Volatile.Read(ref done), list.Count, Bytes, Speed)); }
+                    if (now - Interlocked.Read(ref last) > 160) { Interlocked.Exchange(ref last, now); progress?.Report(Snapshot(Path.GetFileName(file.Path))); }
                 });
-                progress?.Report(new(stage, Path.GetFileName(file.Path), Interlocked.Increment(ref done), list.Count, Bytes, Speed));
+                if (file.Size is long size) Interlocked.Add(ref completedBytes, size - seen);
+                Interlocked.Increment(ref done);
+                progress?.Report(Snapshot(Path.GetFileName(file.Path)));
             }
             catch (Exception ex)
             {

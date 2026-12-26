@@ -19,7 +19,7 @@ public sealed class JvmSettingsEditor : StackPanel
     private readonly CheckBox unsafeAgent = new() { Name = "DisableLwjglUnsafeAgentBox", Content = "禁用 LWJGL Unsafe Agent", Margin = new Thickness(0, 8, 0, 0), ToolTip = "默认仅对 Java 25+、LWJGL 3.4.0–3.4.1 且非 Forge 的启动配置添加此兼容组件。" };
     private readonly CheckBox highPerformance = new() { Name = "HighPerformanceGpuBox", Content = "使用高性能显卡", Margin = new Thickness(0, 8, 0, 0), ToolTip = "游戏运行期间请求所选 Java 使用 Windows 高性能图形偏好，正常退出后恢复。最终选择由系统和驱动决定；同一 Java 的其他进程也可能受到影响。" };
     private readonly CheckBox verifySsl = new() { Name = "VerifyLoginCertificatesBox", Content = "在正版登录时验证 SSL 证书", Margin = new Thickness(0, 8, 0, 0), ToolTip = "默认开启。关闭会降低登录连接的安全性，仅用于排查 Microsoft / Xbox / Minecraft 登录证书问题；不影响其他下载连接。" };
-    public JvmSettingsEditor()
+    public JvmSettingsEditor(bool groupAdvanced = false)
     {
         Children.Add(defaults); Children.Add(optimizations); Children.Add(compatibility);
         Children.Add(new TextBlock { Text = "Java 虚拟机参数", Margin = new Thickness(0, 0, 0, 8) }); Children.Add(arguments);
@@ -36,13 +36,31 @@ public sealed class JvmSettingsEditor : StackPanel
         Children.Add(wrapper); Children.Add(unsafeAgent); Children.Add(highPerformance); Children.Add(verifySsl);
         var legacy = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
         var expand = new Button { Content = "兼容旧版本的内存选项  ▸", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
+        ControlMotion.SetReveal(legacy, true);
         expand.Click += (_, _) => { legacy.Visibility = legacy.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; expand.Content = legacy.Visibility == Visibility.Visible ? "兼容旧版本的内存选项  ▾" : "兼容旧版本的内存选项  ▸"; };
         Children.Add(expand);
         var fields = new Grid(); fields.ColumnDefinitions.Add(new ColumnDefinition()); fields.ColumnDefinitions.Add(new ColumnDefinition());
         var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) }; left.Children.Add(new TextBlock { Text = "初始堆内存 / MB（Xms）", Margin = new Thickness(0, 0, 0, 8) }); left.Children.Add(initial); fields.Children.Add(left);
         var right = new StackPanel(); right.Children.Add(new TextBlock { Text = "永久代上限 / MB（MaxPermSize）", Margin = new Thickness(0, 0, 0, 8) }); right.Children.Add(permGen); Grid.SetColumn(right, 1); fields.Children.Add(right);
         legacy.Children.Add(fields); legacy.Children.Add(Hint("留空使用默认值。永久代选项仅用于 Java 7 及更早版本，Java 8 起不会添加。")); Children.Add(legacy);
+        if (groupAdvanced)
+        {
+            var rows = Children.Cast<UIElement>().ToArray();
+            var commonStart = Array.FindIndex(rows, row => row is TextBlock { Text: "启动前执行命令" });
+            var commonEnd = Array.IndexOf(rows, wrapper);
+            Children.Clear();
+            var advanced = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            for (var index = 0; index < rows.Length; index++)
+            {
+                var common = index >= commonStart && index < commonEnd || ReferenceEquals(rows[index], highPerformance) || ReferenceEquals(rows[index], verifySsl);
+                (common ? Children : advanced.Children).Add(rows[index]);
+            }
+            Children.Add(new Expander { Header = "高级启动参数", Name = "GlobalAdvancedJvmOptions", Content = advanced, Margin = new Thickness(0, 16, 0, 0) });
+        }
     }
+    internal object?[] DraftFields() => [defaults.IsChecked, optimizations.IsChecked, compatibility.IsChecked, arguments.Text.Trim(),
+        initial.Text.Trim(), permGen.Text.Trim(), gameArguments.Text.Trim(), preCommand.Text.Trim(), collector.SelectedValue,
+        wrapper.IsChecked, unsafeAgent.IsChecked, highPerformance.IsChecked, verifySsl.IsChecked];
     private static TextBlock Hint(string text)
     {
         var hint = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 8, 0, 0) }; hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); return hint;

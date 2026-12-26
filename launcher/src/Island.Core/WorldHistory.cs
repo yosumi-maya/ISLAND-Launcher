@@ -6,33 +6,55 @@ using BlockDock.Core;
 
 namespace Island.Core;
 
-public sealed record SavedWorld(string Name, string FolderName, DateTimeOffset LastPlayed, string? IconPath = null);
+public sealed record SavedWorld(string Name, string FolderName, DateTimeOffset LastPlayed, string? IconPath = null)
+{
+    public string VersionName { get; init; } = "";
+    public string Mode { get; init; } = "未知模式";
+    public int? DataVersion { get; init; }
+    public bool Unreadable { get; init; }
+}
 
 public static class WorldHistory
 {
     public static SavedWorld? FindLatest(string instanceDirectory, CancellationToken token = default)
     {
+        return List(instanceDirectory, token).FirstOrDefault(world => !world.Unreadable);
+    }
+
+    public static IReadOnlyList<SavedWorld> List(string instanceDirectory, CancellationToken token = default)
+    {
+        var worlds = new List<SavedWorld>();
         try
         {
             var saves = SafePaths.Under(instanceDirectory, "saves");
-            if (!Directory.Exists(saves)) return null;
-            SavedWorld? latest = null;
+            if (!Directory.Exists(saves)) return worlds;
             foreach (var directory in Directory.EnumerateDirectories(saves))
             {
                 token.ThrowIfCancellationRequested();
+                var folder = Path.GetFileName(directory);
                 try
                 {
-                    var folder = Path.GetFileName(directory);
                     var metadata = SafePaths.Under(saves, folder + "/level.dat");
                     if (!File.Exists(metadata)) continue;
-                    var world = Read(metadata, folder);
-                    if (latest is null || world.LastPlayed > latest.LastPlayed) latest = world;
+                    try { worlds.Add(Read(metadata, folder)); }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        // A damaged level.dat must not prevent a player from backing up the world.
+                        worlds.Add(new(folder, folder, File.GetLastWriteTimeUtc(metadata)) { Unreadable = true });
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { }
             }
-            return latest;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        return worlds.OrderByDescending(world => world.LastPlayed).ToArray();
+    }
+
+    public static bool VersionDiffers(SavedWorld world, string minecraft)
+    {
+        if (world.VersionName.Length == 0 || string.IsNullOrWhiteSpace(minecraft) || minecraft == "未知版本") return false;
+        static string Normalize(string value) => Regex.Replace(value.Trim(), @"^(\d+\.\d+)\.0$", "$1");
+        return !Normalize(world.VersionName).Equals(Normalize(minecraft), StringComparison.OrdinalIgnoreCase);
     }
 
     public static SavedWorld Read(string metadata, string folderName)
@@ -54,7 +76,14 @@ public static class WorldHistory
         var date = new DateTimeOffset(File.GetLastWriteTimeUtc(metadata));
         if (nbt.PlayedAt is > 0 and <= 253402300799999) date = DateTimeOffset.FromUnixTimeMilliseconds(nbt.PlayedAt.Value);
         var icon = SafePaths.Under(Path.GetDirectoryName(metadata)!, "icon.png");
-        return new(name, folderName, date, File.Exists(icon) ? icon : null);
+        return new(name, folderName, date, File.Exists(icon) ? icon : null)
+        {
+            VersionName = nbt.VersionName ?? "", DataVersion = nbt.DataVersion,
+            Mode = nbt.Hardcore ? "极限" : nbt.GameType switch
+            {
+                0 => "生存", 1 => "创造", 2 => "冒险", 3 => "旁观", _ => "未知模式"
+            }
+        };
     }
 
     private sealed class NbtReader(byte[] data)
@@ -63,6 +92,10 @@ public static class WorldHistory
         private int tags;
         public string? LevelName { get; private set; }
         public long? PlayedAt { get; private set; }
+        public int? GameType { get; private set; }
+        public bool Hardcore { get; private set; }
+        public string? VersionName { get; private set; }
+        public int? DataVersion { get; private set; }
         private void Require(int count)
         {
             if (count < 0 || offset > data.Length - count) throw new InvalidDataException("存档 NBT 数据不完整。");
@@ -100,18 +133,28 @@ public static class WorldHistory
             if (Byte() != 10) throw new InvalidDataException("存档元数据不是 NBT compound。");
             var name = String(); ReadPayload(10, 0, name == "Data", "");
         }
-        private void ReadPayload(byte type, int depth, bool worldData, string name)
+        private void ReadPayload(byte type, int depth, bool worldData, string name, bool version = false)
         {
             if (++tags > 200000 || depth > 64) throw new InvalidDataException("NBT 结构超出读取限制。");
             switch (type)
             {
-                case 1: Skip(1); break;
+                case 1: var flag = Byte(); if (worldData && name == "hardcore") Hardcore = flag != 0; break;
                 case 2: Skip(2); break;
-                case 3: case 5: Skip(4); break;
+                case 3:
+                    var number = Int();
+                    if (worldData && name == "GameType") GameType = number;
+                    if (worldData && name == "DataVersion") DataVersion = number;
+                    if (version && name == "Id") DataVersion ??= number;
+                    break;
+                case 5: Skip(4); break;
                 case 4: var value = Long(); if (worldData && name == "LastPlayed") PlayedAt = value; break;
                 case 6: Skip(8); break;
                 case 7: Skip(Int()); break;
-                case 8: var text = String(); if (worldData && name == "LevelName") LevelName = text; break;
+                case 8:
+                    var text = String();
+                    if (worldData && name == "LevelName") LevelName = text;
+                    if (version && name == "Name") VersionName = text;
+                    break;
                 case 9:
                     var element = Byte(); var count = Int();
                     if (count < 0 || count > 1000000 || element == 0 && count > 0) throw new InvalidDataException("NBT 列表长度无效。");
@@ -121,7 +164,9 @@ public static class WorldHistory
                     byte child;
                     while ((child = Byte()) != 0)
                     {
-                        var key = String(); ReadPayload(child, depth + 1, depth == 0 && key == "Data" || worldData && child != 10, key);
+                        var key = String();
+                        ReadPayload(child, depth + 1, depth == 0 && key == "Data" || worldData && child != 10, key,
+                            worldData && key == "Version" && child == 10 || version && child != 10);
                     }
                     break;
                 case 11: Skip((long)Int() * 4); break;

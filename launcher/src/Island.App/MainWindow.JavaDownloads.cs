@@ -68,7 +68,7 @@ public partial class MainWindow
         await JavaRuntimes.RegisterAsync(java, token);
         ApplyJavaChoices(JavaRuntimes.Snapshot().Items, ReadJavaValue());
         JavaStatus.Text = $"Java {java.Version} · {java.Vendor} 已可用。\n{java.Path}";
-        StatusLabel.Text = $"●  Java {java.Major} 已可用";
+
         Log(JavaStatus.Text);
         return java;
     }

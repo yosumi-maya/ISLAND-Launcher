@@ -8,13 +8,14 @@ internal static class PageTransitions
 {
     private static readonly DependencyProperty OffsetProperty = DependencyProperty.RegisterAttached("Offset", typeof(TranslateTransform), typeof(PageTransitions));
     internal static readonly TimeSpan Duration = TimeSpan.FromMilliseconds(170);
-    internal static void Enter(FrameworkElement page, bool? animate = null)
+    internal static void Enter(FrameworkElement page, bool? animate = null, TimeSpan? duration = null)
     {
         Reset(page);
         if (!(animate ?? SystemParameters.ClientAreaAnimation)) return;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.35, 1, Duration) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
-        Slide(page, 7, Duration, ease);
+        var time = duration ?? Duration;
+        page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.35, 1, time) { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+        Slide(page, 7, time, ease);
     }
 
     internal static void EnterFolderResults(FrameworkElement results)

@@ -58,8 +58,8 @@ internal static class LaunchOptionsUiTests
                 var card = (FrameworkElement)window.FindName("RecentMapSurface");
                 var imageBounds = thumbnailFrame.TransformToAncestor(card).TransformBounds(new Rect(thumbnailFrame.RenderSize));
                 var titleBounds = name.TransformToAncestor(card).TransformBounds(new Rect(name.RenderSize));
-                check(card.ActualHeight <= 116.1 && card.Clip is not null && thumbnailFrame.Clip is not null && name.IsVisible
-                    && Math.Abs(thumbnailFrame.ActualWidth - 64) < 0.1 && Math.Abs(thumbnailFrame.ActualHeight - 64) < 0.1
+                check(card.ActualHeight is >= 132 and <= 136.1 && card.Clip is not null && thumbnailFrame.Clip is not null && name.IsVisible
+                    && Math.Abs(thumbnailFrame.ActualWidth - 72) < 0.1 && Math.Abs(thumbnailFrame.ActualHeight - 72) < 0.1
                     && titleBounds.Right < imageBounds.Left && imageBounds.Right < card.ActualWidth,
                     $"World thumbnail is a separate rounded square on the right with text beside it at {(int)size.Item1}px");
                 capture(window, "RecentWorldThumbnail-" + (int)size.Item1);

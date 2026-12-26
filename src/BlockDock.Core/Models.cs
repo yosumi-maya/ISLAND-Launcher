@@ -28,6 +28,8 @@ public sealed record InstallRequest(string MinecraftVersion, string InstanceName
 public sealed record TransferFile(string Path, IReadOnlyList<string> Urls, long? Size = null, string? Sha1 = null, string? Sha512 = null);
 public sealed record InstallProgress(string Stage, string Detail, int Completed = 0, int Total = 0, long Bytes = 0, double BytesPerSecond = 0)
 {
+    public long? TotalBytes { get; init; }
+    public long CompletedBytes { get; init; }
     public double Percent => Total > 0 ? Math.Clamp(100d * Completed / Total, 0, 100) : 0;
 }
 public sealed record InstalledInstance(string Name, string Minecraft, string Loader, string Directory, DateTime Created)

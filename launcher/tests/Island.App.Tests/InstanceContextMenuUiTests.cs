@@ -61,12 +61,11 @@ internal static class InstanceContextMenuUiTests
                 "Selecting another folder's card updates the hero and its own runtime save");
             list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
             check(!Application.Current.Windows.OfType<InstanceWindow>().Any(), "Double-clicking a card no longer opens instance management");
-            check(menu.Items.OfType<MenuItem>().Select(item => item.Header as string).SequenceEqual(new[] { "实例管理", "Mod 管理", "游戏目录", "存档", "资源包", "光影", "删除实例" }), "Instance context menu places deletion after the shader folder");
+            check(menu.Items.OfType<MenuItem>().Select(item => item.Header as string).SequenceEqual(new[] { "实例管理", "Mod 管理", "游戏目录", "存档", "资源包", "光影" }),
+                "The instance context menu retains management and folder shortcuts while deletion lives on the management page");
             menu.UpdateLayout();
             var separators = menu.Items.OfType<Separator>().ToArray();
-            check(separators.Length == 2 && separators.All(line => line.ActualWidth >= menu.ActualWidth - 24), "Both menu separators span the available content width");
-            var delete = menu.Items.OfType<MenuItem>().Single(item => item.Header as string == "删除实例");
-            check(((SolidColorBrush)delete.Foreground).Color.R > ((SolidColorBrush)delete.Foreground).Color.G, "The delete action uses the red destructive foreground");
+            check(separators.Length == 1 && separators[0].ActualWidth >= menu.ActualWidth - 24, "The folder group separator spans the available content width");
             check(((InstanceCard)list.SelectedItem).Key == target.Key && ((InstanceCard)menu.Tag).Key == target.Key, "Opening an unselected card's menu selects and targets that exact instance across folders");
             check(window.FindName("ManageButton") is Button { IsVisible: true, IsEnabled: true } && ((Button)window.FindName("LaunchButton")).IsVisible, "The bottom launch bar shows both management and launch actions for the selected instance");
             if (captures is not null) App.SaveCapture(menu, Path.Combine(captures, "Instance-ContextMenu.png")); menu.IsOpen = false;
@@ -87,17 +86,50 @@ internal static class InstanceContextMenuUiTests
             var instancePage = (InstancePage)window.ActiveManagementPage!;
             check(instancePage.Title == target.DisplayName && Application.Current.Windows.Count == windowsBefore,
                 "Inline instance management targets the card without a modal window");
+            instancePage.SelectSection(1); window.UpdateLayout();
             var rows = Descendants<InstanceSettingRow>(instancePage).ToArray();
-            check(rows.Length == 3 && rows.All(row => !row.Expanded), "Instance runtime settings start as three compact collapsed rows");
-            check(rows[0].Summary.Contains("全局") && rows[1].Summary.Contains("自动"), "Collapsed settings show inherited Java and memory summaries");
+            check(rows.Length == 3 && rows.All(row => !row.Expanded && !row.IsEnabled), "Inherited runtime settings start as three locked summary cards");
+            check(rows[0].Summary == "全局 · 沿用全局设置" && rows[1].Summary == "全局 · 自动分配内存" && rows[2].Summary == "全局 · 按需调整",
+                "All three locked cards display their inherited summaries");
+            rows[1].Expanded = true;
+            check(!rows[1].Expanded, "An inherited runtime card cannot be expanded while locked");
+            var inheritHint = Descendants<WrapPanel>(instancePage).Single(panel => panel.Name == "RuntimeInheritanceHint");
+            var enableIndependent = inheritHint.Children.OfType<Button>().Single();
+            await Task.Delay(300);
             capture(window, "Instance-Inline-Settings");
+            enableIndependent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var independentSettings = Descendants<CheckBox>(instancePage).Single(box => box.Name == "IndependentRuntimeBox");
+            check(independentSettings.IsChecked == true && !inheritHint.IsVisible && rows.All(row => row.IsEnabled && !row.Expanded),
+                "Switching to independent mode hides the explanation and unlocks three collapsed cards");
+            window.UpdateLayout();
+            capture(window, "Instance-Runtime-Independent");
             rows[1].Expanded = true; window.UpdateLayout();
             check(Descendants<MemoryAllocationEditor>(instancePage).Single().IsVisible, "Memory settings expand inside their row");
-            var independentSettings = Descendants<CheckBox>(instancePage).Single(box => box.Name == "IndependentRuntimeBox"); independentSettings.IsChecked = true;
             var memory = Descendants<MemoryAllocationEditor>(instancePage).Single(); memory.Automatic = false; memory.ManualMemoryMb = 6144;
             check(memory.IsEnabled && rows[1].Summary.Contains("6.0"), "Independent memory edits update the compact summary");
             independentSettings.IsChecked = false;
-            check(!memory.IsEnabled && rows[1].Summary.Contains("全局"), "Returning to global settings restores the inherited summary");
+            check(!memory.IsEnabled && rows.All(row => !row.IsEnabled && !row.Expanded) && inheritHint.IsVisible && rows[1].Summary.Contains("全局"),
+                "Returning to global settings collapses and locks the cards and restores the inherited summary");
+            var stats = Directory.CreateDirectory(Path.Combine(shared, "saves", "Existing World", "stats")).FullName;
+            File.WriteAllText(Path.Combine(stats, "player.json"), """{"stats":{"minecraft:custom":{"minecraft:play_time":900000}}}""");
+            FolderAndWorldTests.WriteWorld(shared, "Forest", "林间小屋", DateTimeOffset.Now.AddDays(-1));
+            instancePage.SelectSection(3); window.UpdateLayout(); await Task.Delay(300);
+            var browser = Descendants<WorldBrowser>(instancePage).Single();
+            await Program.WaitUntil(() => browser.Worlds.Items.Count > 0, "Save list did not load");
+            browser.Worlds.SelectAll();
+            check(browser.Worlds.SelectedItems.Count == 2 && browser.BackupButton.IsEnabled && browser.KeysButton.IsEnabled && browser.IsVisible, "Instance saves support multi-select ZIP and key export");
+            window.Width = 1020; window.Height = 700; window.UpdateLayout();
+            check(Descendants<TextBlock>(browser).Any(label => label.Text.Contains("12 小时 30 分钟")), "World rows expose per-save statistics in the compact layout");
+            var pin = Descendants<Button>(browser).Last(button => button.Content as string == "固定");
+            pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            check(store.Load().For(shared, "Beta").PinnedWorld == "Forest" && browser.Worlds.SelectedItems.Count == 2,
+                "Pinning a save persists by directory and leaves multi-selection intact");
+            window.UpdateLayout(); capture(window, "Instance-Worlds");
+            instancePage.SelectSection(5); window.UpdateLayout(); await Task.Delay(300);
+            var delete = Descendants<Button>(instancePage).Single(item => item.Content as string == "删除实例");
+            check(delete.IsVisible && ((SolidColorBrush)delete.Foreground).Color.R > ((SolidColorBrush)delete.Foreground).Color.G,
+                "The instance danger section presents the red destructive action");
+            capture(window, "Instance-Danger-Section");
             instancePage.Close();
             ((Button)window.FindName("ManageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             check(window.ActiveManagementPage is InstancePage && ((InstancePage)window.ActiveManagementPage).Title == ((InstanceCard)list.SelectedItem).DisplayName,

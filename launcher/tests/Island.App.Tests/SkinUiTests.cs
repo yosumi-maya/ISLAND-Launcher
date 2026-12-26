@@ -91,7 +91,7 @@ internal static class SkinUiTests
         check(bottom <= accountButton.ActualHeight - 5 && label.ActualHeight >= 12, "Sidebar account type fits fully within its button");
         check(window.FindName("PageTitle") is null && window.FindName("DateLabel") is null, "Remove the whole top title and date area");
         var library = (Grid)window.FindName("LibraryPage");
-        check(library.RowDefinitions[0].Height.Value <= 180, "Recent-play hero has a shorter height");
+        check(library.RowDefinitions[0].Height.Value == 184, "Recent-play hero uses the prototype height");
         var menu = new AddInstanceWindow(window);
         menu.Loaded += (_, _) =>
         {

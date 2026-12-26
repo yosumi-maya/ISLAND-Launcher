@@ -1,4 +1,4 @@
-# 岛屿启动器 · Island Launcher 1.2.0 正式版
+# 岛屿启动器 · Island Launcher 1.3.0 正式版
 
 
 
@@ -184,4 +184,4 @@ dotnet run --project launcher/tools/Island.Smoke -c Release -- F:/IslandTest/.mi
 ./launcher/dist/win-x64/岛屿启动器.exe --capture F:/IslandShots --data-dir F:/IslandCaptureState
 ```
 
-第三方接口、参考资料及许可见 `REFERENCES.md` 和 `LICENSE`。核验结果见 `VERIFICATION.md`。
+第三方接口、参考资料及许可见 `REFERENCES.md` 和 `LICENSE`。

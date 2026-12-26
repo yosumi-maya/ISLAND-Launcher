@@ -15,23 +15,13 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style x:Key="MemoryTrackButton" TargetType="RepeatButton"><Setter Property="Focusable" Value="False" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"><Border Height="2" Background="{DynamicResource Line}" VerticalAlignment="Center" /></Border></ControlTemplate></Setter.Value></Setter></Style>
-  <Style x:Key="MemorySlider" TargetType="Slider">
-   <Setter Property="Height" Value="26" /><Setter Property="Background" Value="Transparent" /><Setter Property="IsMoveToPointEnabled" Value="True" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
-    <Grid Background="{TemplateBinding Background}" Margin="6,0"><Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" IsDirectionReversed="False" Orientation="Horizontal">
-     <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource MemoryTrackButton}" /></Track.DecreaseRepeatButton>
-     <Track.Thumb><Thumb Width="12" Height="26"><Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Ellipse x:Name="ThumbDot" Width="10" Height="10" Fill="{DynamicResource StatusAccent}" VerticalAlignment="Center" /></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ThumbDot" Property="Width" Value="12" /><Setter TargetName="ThumbDot" Property="Height" Value="12" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-     <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource MemoryTrackButton}" /></Track.IncreaseRepeatButton>
-    </Track></Grid><ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="{DynamicResource SelectionBackground}" /></Trigger></ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
  </UserControl.Resources>
  <StackPanel>
   <TextBlock Text="内存分配" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
   <Grid Margin="10,0,10,0"><Grid.ColumnDefinitions><ColumnDefinition Width="126" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="28" /><RowDefinition Height="28" /></Grid.RowDefinitions>
    <RadioButton x:Name="AutomaticChoice" Content="自动配置" GroupName="MemoryMode" Style="{StaticResource MemoryChoice}" Checked="ChangeMode" IsChecked="True" />
    <RadioButton x:Name="CustomChoice" Grid.Row="1" Content="自定义" GroupName="MemoryMode" Style="{StaticResource MemoryChoice}" Checked="ChangeMode" />
-   <Slider x:Name="AllocationSlider" Grid.Row="1" Grid.Column="1" Minimum="512" Maximum="65536" SmallChange="256" LargeChange="1024" TickFrequency="256" IsSnapToTickEnabled="True" ValueChanged="ChangeLimit" Style="{StaticResource MemorySlider}" AutomationProperties.Name="自定义游戏内存（MB）" />
+   <Slider x:Name="AllocationSlider" Grid.Row="1" Grid.Column="1" Minimum="512" Maximum="65536" SmallChange="256" LargeChange="1024" TickFrequency="256" IsSnapToTickEnabled="True" ValueChanged="ChangeLimit" Style="{StaticResource SettingsSlider}" AutomationProperties.Name="自定义游戏内存（MB）" />
   </Grid>
   <ContentControl x:Name="OptimizationHost" HorizontalContentAlignment="Stretch" Margin="10,0,10,0" />
   <StackPanel Margin="10,10,10,0" ToolTipService.ShowDuration="15000">

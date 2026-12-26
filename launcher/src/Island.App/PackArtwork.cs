@@ -22,7 +22,7 @@ public sealed class PackArtwork : Grid
     private int revision;
     public PackArtwork()
     {
-        SetResourceReference(BackgroundProperty, "SelectionBackground"); initials.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        SetResourceReference(BackgroundProperty, "AccentSelection"); initials.SetResourceReference(TextBlock.ForegroundProperty, "AccentSelectionInk");
         Children.Add(initials); Children.Add(artwork); ClipToBounds = true;
         SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize), 8, 8);
     }

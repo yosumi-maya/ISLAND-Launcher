@@ -12,6 +12,16 @@ namespace Island.App;
 
 public partial class DownloadCenter : UserControl
 {
+    private enum GameVersionKind { Release, Snapshot, Special, Historical }
+    private sealed record GameVersionTypeChoice(GameVersionKind Kind, string Label);
+
+    // The official manifest lists event builds as snapshots.
+    private static readonly HashSet<string> SpecialVersionIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "26w14a", "25w14craftmine", "24w14potato", "23w13a_or_b", "22w13oneblockatatime",
+        "20w14infinite", "3D Shareware v1.34", "1.RV-Pre1", "15w14a"
+    };
+
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(160) };
     private ILauncherDownloads service = new LauncherDownloads();
@@ -21,9 +31,10 @@ public partial class DownloadCenter : UserControl
     private DownloadQueue? queue;
     private CancellationTokenSource? gamesCancellation, loaderCancellation, searchCancellation, importCancellation;
     private IReadOnlyList<GameVersion> versions = [];
+    private readonly Dictionary<GameVersionKind, string> selectedGameVersions = [];
     private PackSearchFilter appliedFilter = new(Platform: PackPlatform.All);
     private int loaderRevision, pageIndex;
-    private bool initialized, closed, nameEdited, preparing, hasNext, gameSelectionReady;
+    private bool initialized, closed, nameEdited, preparing, hasNext, gameSelectionReady, updatingGameVersions;
     public DownloadQueue Queue => queue ?? throw new InvalidOperationException("下载中心尚未初始化。");
     public event EventHandler? QueueChanged;
     private Window OwnerWindow => Window.GetWindow(this) ?? throw new InvalidOperationException("下载中心没有所属窗口。");
@@ -33,6 +44,14 @@ public partial class DownloadCenter : UserControl
         InitializeComponent();
         VersionFilter.SetVersions(PackGameVersion, []);
         PackGameVersion.LostKeyboardFocus += (_, _) => { if (VersionFilter.Value(PackGameVersion.Text).Length == 0) VersionFilter.SelectAll(PackGameVersion); };
+        GameVersionType.ItemsSource = new GameVersionTypeChoice[]
+        {
+            new(GameVersionKind.Release, "正式版"),
+            new(GameVersionKind.Snapshot, "快照版"),
+            new(GameVersionKind.Special, "特殊版本"),
+            new(GameVersionKind.Historical, "历史版本")
+        };
+        GameVersionType.SelectedValue = GameVersionKind.Release;
         GameLoader.ItemsSource = Enum.GetValues<LoaderKind>(); GameLoader.SelectedIndex = 0;
         PackLoader.ItemsSource = new[] { "全部加载器", "Forge", "Fabric", "NeoForge" }; PackLoader.SelectedIndex = 0;
         PackSortBox.ItemsSource = new[] { "综合排序", "下载量", "最近更新", "最新发布" }; PackSortBox.SelectedIndex = 0;
@@ -43,6 +62,7 @@ public partial class DownloadCenter : UserControl
             new CatalogSourceChoice("CurseForge", PackPlatform.CurseForge)
         };
         CatalogSourceBox.SelectedValue = PackPlatform.All;
+        PopulateCatalogCategories();
         SetSearchBusy(false);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && searchCancellation is not null) { e.Handled = true; searchCancellation.Cancel(); } };
         timer.Tick += (_, _) => queue?.FlushProgress();
@@ -112,7 +132,7 @@ public partial class DownloadCenter : UserControl
             cancellation.Token.ThrowIfCancellationRequested();
             if (found.Count == 0) throw new InvalidDataException("版本列表为空。");
             versions = found;
-            FilterGames(this, new RoutedEventArgs());
+            UpdateGameVersions();
             VersionFilter.SetVersions(PackGameVersion, found.Where(v => v.Type == "release").Select(v => v.Id));
         }
         catch (OperationCanceledException) { ShowGameListError("版本查询已取消或超时。"); }
@@ -125,19 +145,49 @@ public partial class DownloadCenter : UserControl
         GameStatus.Text = versions.Count > 0 ? "继续使用上次的版本列表。 " + message : message + " 请刷新重试。";
     }
 
-    private void FilterGames(object sender, RoutedEventArgs e)
+    private static GameVersionKind ClassifyGameVersion(GameVersion version) => version.Type switch
     {
-        if (!initialized) return;
-        var previous = (GameVersions.SelectedItem as GameVersion)?.Id;
-        var found = versions.Where(v => ShowSnapshots.IsChecked == true || v.Type == "release").ToArray();
-        GameVersions.ItemsSource = found; GameVersions.SelectedItem = found.FirstOrDefault(v => v.Id == previous) ?? found.FirstOrDefault();
-        if (found.Length == 0) GameStatus.Text = "没有可用版本，请刷新列表或启用快照与历史版本。";
+        "release" => GameVersionKind.Release,
+        "old_alpha" or "old_beta" => GameVersionKind.Historical,
+        "snapshot" when !SpecialVersionIds.Contains(version.Id) => GameVersionKind.Snapshot,
+        _ => GameVersionKind.Special
+    };
+
+    private void FilterGameVersions(object sender, SelectionChangedEventArgs e)
+    {
+        if (initialized && versions.Count > 0) UpdateGameVersions();
     }
-    private async void GameSelected(object sender, SelectionChangedEventArgs e)
+
+    private void UpdateGameVersions()
     {
-        if (!initialized || closed) return;
+        if (GameVersionType.SelectedValue is not GameVersionKind kind) return;
+        var found = versions.Where(version => ClassifyGameVersion(version) == kind).ToArray();
+        selectedGameVersions.TryGetValue(kind, out var previous);
+        updatingGameVersions = true;
+        try
+        {
+            GameVersions.ItemsSource = found;
+            GameVersions.SelectedItem = found.FirstOrDefault(version => version.Id == previous) ?? found.FirstOrDefault();
+            GameVersions.IsEnabled = found.Length > 0;
+        }
+        finally { updatingGameVersions = false; }
+        _ = UpdateGameSelectionAsync();
+    }
+
+    private async void GameSelected(object sender, SelectionChangedEventArgs e) => await UpdateGameSelectionAsync();
+
+    private async Task UpdateGameSelectionAsync()
+    {
+        if (!initialized || closed || updatingGameVersions) return;
         var revision = ++loaderRevision; gameSelectionReady = false; InstallGameButton.IsEnabled = false; loaderCancellation?.Cancel(); LoaderVersions.ItemsSource = null;
-        if (GameVersions.SelectedItem is not GameVersion game || GameLoader.SelectedItem is not LoaderKind loader) return;
+        if (GameVersions.SelectedItem is not GameVersion game || GameLoader.SelectedItem is not LoaderKind loader)
+        {
+            LoaderVersions.IsEnabled = false;
+            if (versions.Count > 0)
+                GameStatus.Text = GameVersions.Items.IsEmpty ? "该类型暂无可用版本，请切换类型或刷新版本。" : "请从列表中选择一个具体版本。";
+            return;
+        }
+        if (GameVersionType.SelectedValue is GameVersionKind kind) selectedGameVersions[kind] = game.Id;
         if (!nameEdited) NewInstanceName.Text = game.Id + (loader == LoaderKind.Vanilla ? "-我的世界" : "-" + loader);
         LoaderVersions.IsEnabled = loader != LoaderKind.Vanilla;
         if (loader == LoaderKind.Vanilla) { GameStatus.Text = "原版 Minecraft · 无模组加载器"; gameSelectionReady = true; ValidateGameName(); return; }
@@ -194,7 +244,8 @@ public partial class DownloadCenter : UserControl
         var task = Queue.Enqueue(request, DownloadAvailability.Snapshot(snapshot), pack, onlinePack); TasksTab.IsChecked = true; return task;
     }
     private PackSearchFilter ReadFilter() => new(PackQuery.Text.Trim(), VersionFilter.Value(PackGameVersion.Text), CatalogPlatform,
-        PackLoader.SelectedIndex <= 0 ? null : PackLoader.SelectedIndex switch { 1 => LoaderKind.Forge, 2 => LoaderKind.Fabric, _ => LoaderKind.NeoForge }, (PackSort)PackSortBox.SelectedIndex);
+        PackLoader.SelectedIndex <= 0 ? null : PackLoader.SelectedIndex switch { 1 => LoaderKind.Forge, 2 => LoaderKind.Fabric, _ => LoaderKind.NeoForge }, (PackSort)PackSortBox.SelectedIndex)
+        { Category = contentKind is null ? SelectedCatalogCategory : null };
     private async void SearchClick(object sender, RoutedEventArgs e) => await SearchAsync(0);
     private async void SearchKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; await SearchAsync(0); } }
     public bool FocusSearch()
@@ -222,8 +273,13 @@ public partial class DownloadCenter : UserControl
     }
     private void ResetSearch(object sender, RoutedEventArgs e)
     {
-        searchCancellation?.Cancel(); searchCancellation = null;
         PackQuery.Clear(); VersionFilter.SelectAll(PackGameVersion); PackLoader.SelectedIndex = 0; PackSortBox.SelectedIndex = 0;
+        ResetCatalogCategory();
+        ClearCatalogResults();
+    }
+    private void ClearCatalogResults()
+    {
+        searchCancellation?.Cancel(); searchCancellation = null;
         PackResults.ItemsSource = null; PackEmpty.Visibility = Visibility.Visible; PackEmpty.Text = "搜索 " + CatalogSourceLabel + " 上的" + CatalogLabel;
         SetCatalogStatus(""); hasNext = false; pageIndex = 0; SetSearchBusy(false);
         PackSummary.ToolTip = null;
@@ -257,11 +313,11 @@ public partial class DownloadCenter : UserControl
             appliedContentFilter = resourceQuery;
             var selectedId = pageChanged ? null : (PackResults.SelectedItem as PackSearchCard)?.Project.Id;
             var cards = result.Projects.Select(project => new PackSearchCard(project)).ToArray();
-            PackResults.ItemsSource = cards; PackResults.SelectedItem = cards.FirstOrDefault(card => card.Project.Id == selectedId) ?? cards.FirstOrDefault();
+            PackResults.ItemsSource = cards; ControlMotion.Fade(PackResults); PackResults.SelectedItem = cards.FirstOrDefault(card => card.Project.Id == selectedId) ?? cards.FirstOrDefault();
             if (pageChanged && cards.Length > 0) PackResults.ScrollIntoView(cards[0]);
             PackEmpty.Visibility = result.Projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             PackEmpty.Text = result.Notices.Count > 0 ? string.Join("\n", result.Notices) : "没有匹配结果，请调整筛选条件。";
-            CatalogEmptyHint.Text = "试试简短的名称、选择全部版本，或重置筛选条件。";
+            CatalogEmptyHint.Text = SelectedCatalogCategory is null ? "试试简短的名称、选择全部版本，或重置筛选条件。" : "试试选择全部类型，或放宽其他筛选条件。";
             SetCatalogStatus(string.Join("；", result.Notices));
             PackPageLabel.Text = $"第 {pageIndex + 1} 页";
         }

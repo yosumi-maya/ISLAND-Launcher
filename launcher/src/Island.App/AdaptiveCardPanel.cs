@@ -7,7 +7,7 @@ public sealed class AdaptiveCardPanel : Panel
 {
     private const double MinimumCardWidth = 224;
     private const double ColumnGap = 12;
-    private const double RowGap = 8;
+    private const double RowGap = 12;
     private int columns = 1;
     private double cardWidth;
     private double rowHeight;

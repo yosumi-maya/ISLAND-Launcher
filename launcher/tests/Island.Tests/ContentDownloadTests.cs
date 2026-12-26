@@ -64,6 +64,16 @@ internal static class ContentDownloadTests
             check(page.Total == 21 && !page.HasNext && page.Projects[0].Versions.SequenceEqual(new[] { "1.20.1" }) && decoded.Contains("project_type:" + ContentDownloads.Slug(kind)) && decoded.Contains("offset=20") && decoded.Contains("versions:1.20.1") && decoded.Contains("index=updated"), "Content type, version, pagination and sorting use AND search facets: " + kind);
         }
         var modFilter = new ContentFilter(ContentKind.Mod, Minecraft: "1.20.1", Loader: "fabric");
+        var categorized = modFilter with { Platform = PackPlatform.All, Category = new("游戏机制", ModrinthSlug: "game-mechanics") };
+        await service.SearchAsync(settings, categorized, 1, default);
+        var typeQuery = Uri.UnescapeDataString(requests.Last());
+        check(!invalidProviderRequest && typeQuery.Contains("[\"categories:fabric\"],[\"categories:game-mechanics\"]") && typeQuery.Contains("offset=20"),
+            "A Modrinth-only mod category skips CurseForge and stays independent of the loader facet");
+        var packQuery = Uri.UnescapeDataString(ModpackCatalog.BuildModrinthSearchUrl(new(GameVersion: "1.20.1", Loader: LoaderKind.Forge)
+            { Category = new("任务", 4478, "quests") }, 1));
+        check(packQuery.Contains("project_type:modpack") && packQuery.Contains("versions:1.20.1")
+            && packQuery.Contains("[\"categories:forge\"],[\"categories:quests\"]") && packQuery.Contains("offset=20"),
+            "Modrinth keeps the pack type as its own required facet on paginated searches");
         var releases = await service.GetVersionsAsync(settings, Project("mod", ContentKind.Mod), modFilter, default);
         check(releases.Single().Id == main.Id, "Content versions preserve the instance Minecraft and loader filters");
         var plan = await service.PrepareAsync(settings, Project("mod", ContentKind.Mod), main, modFilter, target, default);

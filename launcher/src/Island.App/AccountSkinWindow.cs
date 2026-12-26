@@ -19,7 +19,7 @@ public sealed class AccountSkinWindow : FormWindow
     private bool busy, changed, closeAfterCancel;
     public AccountSkinWindow(Window owner, PlayerAccount account, Func<byte[]?, string, CancellationToken, Task> apply,
         Func<CancellationToken, Task<PlayerAccount>>? synchronize = null, Func<string?>? picker = null, Func<byte[]?>? configureCape = null)
-        : base(owner, account.Name + " · 玩家皮肤", account.Microsoft
+        : base(owner, "玩家皮肤", account.Microsoft
             ? "选择皮肤并保存，会上传至此 Microsoft 账号的 Minecraft Java 档案。"
             : "保存为此玩家的启动器皮肤与头像。离线游戏内显示需要额外的皮肤模组支持。", 780)
     {
@@ -128,6 +128,8 @@ public sealed class AccountSkinWindow : FormWindow
             variant.SelectedValue = "classic"; status.Text = "旧版 64 × 32 皮肤使用标准模型；保留帽子外层。"; return;
         }
         modelPreview.SetSkin(png, model);
+        ControlMotion.Fade(avatar);
+        ControlMotion.Fade(modelPreview, .65);
     }
     private string? PickSkin()
     {

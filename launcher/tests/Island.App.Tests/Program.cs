@@ -96,9 +96,23 @@ internal static class Program
         async Task VerifyDollMemoryMenu()
         {
             Find<RadioButton>(window, "NavLibrary").IsChecked = true;
+            var success = MemoryBubble.Result(new(MemoryCleanupOutcome.Completed), 8192, 9728);
+            Check(success.Amount.Text.Contains($"+{1.5:0.00} GB"), "Bubble displays the net available memory gain");
+            Check(MemoryBubble.Result(new(MemoryCleanupOutcome.Completed), 10, 9).Description.Text == "可用内存未增加"
+                && MemoryBubble.Result(new(MemoryCleanupOutcome.Completed), null, 9).Description.Text == "无法读取释放量"
+                && MemoryBubble.Result(new(MemoryCleanupOutcome.WorkingSetsOnly), 10, 15).Amount.Text.Contains("+5 MB")
+                && !MemoryBubble.Result(new(MemoryCleanupOutcome.Failed), 10, 15).Amount.Text.Contains("+"),
+                "Bubble distinguishes no gain, missing readings, partial cleanup and failure");
+            if (captureRoot is not null)
+            {
+                success.Measure(new Size(400, 200));
+                success.Arrange(new Rect(success.DesiredSize));
+                success.UpdateLayout();
+                App.SaveCapture(success, Path.Combine(captureRoot, "Memory-Gain.png"));
+            }
             var doll = Find<SkinPreview3D>(window, "SidebarDoll");
             var menu = doll.ContextMenu;
-            string FeedbackText() => ((TextBlock)((Border)window.DollMemoryFeedback.Child).Child).Text;
+            string FeedbackText() => System.Windows.Automation.AutomationProperties.GetName(window.MemoryFeedbackHost.Child);
             var item = menu.Items.OfType<MenuItem>().Single(entry => entry.Name == "DollCleanMemoryMenuItem");
             Check(item.Header as string == "清理内存" && item.IsEnabled && menu.Items.OfType<MenuItem>().Count(entry => entry.Tag is SkinPose) == Enum.GetValues<SkinPose>().Length
                 && menu.Items.OfType<MenuItem>().Any(entry => entry.Header as string == "重置视角"), "Paper doll menu adds memory cleanup while preserving every pose and reset action");
@@ -115,41 +129,78 @@ internal static class Program
             Check(!item.IsEnabled && item.Header as string == "清理中…" && !Find<Button>(window, "CleanMemoryNowButton").IsEnabled, "Paper doll and settings cleanup entries share the busy state");
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Check(cleanupCalls == 1, "Repeated paper doll cleanup clicks do not start another helper");
             cleanupGate.SetResult(); await WaitUntil(() => item.IsEnabled, "Paper doll cleanup did not complete"); cleanupGate = null;
-            Check(window.DollMemoryFeedback.IsOpen && FeedbackText().Contains("已回收系统工作集")
+            Check(window.MemoryFeedbackHost.Child is MemoryBubble && FeedbackText().Contains("清理好啦！")
                 && Find<RadioButton>(window, "NavLibrary").IsChecked == true, "Paper doll cleanup shows a visible result without navigating away from the library");
             Check(File.ReadAllText(Path.Combine(store.DirectoryPath, "settings.json")) == beforeSaved && !Find<TextBox>(window, "LogBox").Text.Contains("游戏进程已启动"), "Paper doll cleanup neither saves settings nor starts a game");
-            window.DollMemoryFeedback.UpdateLayout(); await Task.Delay(60);
-            if (captureRoot is not null) App.SaveCapture((FrameworkElement)window.DollMemoryFeedback.Child, Path.Combine(captureRoot, "Doll-Memory-Feedback.png"));
+            window.UpdateLayout(); await Task.Delay(260);
+            var host = window.MemoryFeedbackHost;
+            var surface = (FrameworkElement)window.Content;
+            void CheckCentered()
+            {
+                window.UpdateLayout();
+                var bar = window.LaunchBarSurface;
+                var center = host.TranslatePoint(new Point(host.ActualWidth / 2, host.ActualHeight / 2), bar);
+                var right = host.TranslatePoint(new Point(host.ActualWidth, 0), bar);
+                var left = host.TranslatePoint(new Point(0, 0), bar);
+                Check(left.X >= window.SelectedName.TranslatePoint(new Point(window.SelectedName.ActualWidth, 0), bar).X
+                    && right.X <= window.ManageButton.TranslatePoint(new Point(), bar).X, "Feedback clears the instance name and launch controls");
+                Check(host.IsVisible && !host.IsHitTestVisible && host.ActualWidth > 0
+                    && Math.Abs(center.X - bar.ActualWidth / 2) <= 1 && Math.Abs(center.Y - bar.ActualHeight / 2) <= 1,
+                    "Memory bubble stays centered in the launch bar at " + surface.ActualWidth);
+            }
+            CheckCentered();
+            if (captureRoot is not null) App.SaveCapture(surface, Path.Combine(captureRoot, "LaunchBar-Memory.png"));
+            var originalWidth = window.Width;
+            window.Width = originalWidth > 1100 ? 1020 : 1240;
+            CheckCentered();
+            window.Width = originalWidth;
+            window.UpdateLayout();
+            if (captureRoot is not null) App.SaveCapture(window.MemoryFeedbackHost, Path.Combine(captureRoot, "Doll-Memory-Feedback.png"));
+            window.LaunchBarHost.Apply(LaunchBarMode.OnApproach);
+            window.LaunchBarHost.TrackPointer(new Point(50, 50), window.LibraryPage.RenderSize);
+            Check(window.LaunchBarHost.IsRevealed, "An auto-hidden launch bar stays visible during memory feedback");
             cleanupOutcome = MemoryCleanupOutcome.AuthorizationDeclined; item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await WaitUntil(() => item.IsEnabled, "Declined paper doll cleanup did not recover");
-            Check(window.DollMemoryFeedback.IsOpen && FeedbackText().Contains("已取消管理员授权"), "Declined authorization is visible beside the paper doll");
+            Check(window.MemoryFeedbackHost.Child is not null && FeedbackText().Contains("已取消管理员授权"), "Declined authorization is visible in the window");
             cleanupThrows = true; item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await WaitUntil(() => item.IsEnabled, "Failed paper doll cleanup did not recover");
             Check(FeedbackText().Contains("模拟内存清理失败") && item.Header as string == "清理内存", "Paper doll cleanup failures show the error and restore the menu caption");
             cleanupThrows = false; cleanupOutcome = MemoryCleanupOutcome.Completed;
             cleanupGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var beforeCancel = cleanupCalls; item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await WaitUntil(() => cleanupCalls > beforeCancel, "Cancelable paper doll cleanup did not start");
             Click(Find<Button>(window, "CancelButton")); await WaitUntil(() => item.IsEnabled, "Paper doll cleanup cancel did not recover"); cleanupGate = null;
-            Check(window.DollMemoryFeedback.IsOpen && FeedbackText().Contains("已取消内存清理"), "Canceling paper doll cleanup shows the canceled result and restores availability");
-            await WaitUntil(() => !window.DollMemoryFeedback.IsOpen, "Paper doll result did not dismiss itself");
-            Check(!window.DollMemoryFeedback.IsOpen, "Paper doll cleanup feedback automatically dismisses after five seconds");
+            Check(window.MemoryFeedbackHost.Child is not null && FeedbackText().Contains("已取消内存清理"), "Canceling paper doll cleanup shows the canceled result and restores availability");
+            await WaitUntil(() => window.MemoryFeedbackHost.Child is null, "Paper doll result did not dismiss itself");
+            Check(window.MemoryFeedbackHost.Child is null, "Paper doll cleanup feedback automatically dismisses after five seconds");
+            Check(!window.LaunchBarHost.IsRevealed, "The launch bar returns to auto-hide when feedback expires");
+            window.LaunchBarHost.Apply(store.Load().Appearance.LaunchBarMode);
             Find<TextBox>(window, "LogBox").Clear(); cleanupCalls = 0;
         }
         async Task VerifyManualCleanup()
         {
             Find<RadioButton>(window, "NavSettings").IsChecked = true;
+            window.SelectSettingsSection(2);
             var button = Find<Button>(window, "CleanMemoryNowButton");
+            void ConfirmCleanup()
+            {
+                _ = window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var dialog = app.Windows.OfType<MessageWindow>().Single(item => item.Title == "立即清理内存");
+                    Click(Button(dialog, "立即清理"));
+                }), System.Windows.Threading.DispatcherPriority.Background);
+                Click(button);
+            }
             var checkbox = Find<CheckBox>(window, "CleanMemoryBeforeLaunchBox");
             var feedback = Find<TextBlock>(window, "MemoryCleanupStatus");
             var memoryBox = Find<MemoryAllocationEditor>(window, "GlobalMemoryEditor");
             var originalMemory = memoryBox.ManualMemoryMb; memoryBox.ManualMemoryMb = 7168;
             Check(button.IsEnabled && checkbox.IsChecked == false, "Manual cleanup is available with pre-launch cleanup disabled");
             cleanupGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Click(button); await WaitUntil(() => cleanupCalls == 1, "Manual cleanup was not invoked");
+            ConfirmCleanup(); await WaitUntil(() => cleanupCalls == 1, "Manual cleanup was not invoked");
             Check(!button.IsEnabled && button.Content as string == "清理中…" && !Find<Button>(window, "LaunchButton").IsEnabled, "Manual cleanup shows busy feedback and prevents overlapping game launch");
             Click(button); Check(cleanupCalls == 1, "Repeated cleanup clicks cannot start a second helper");
             cleanupGate.SetResult();
             await WaitUntil(() => button.IsEnabled, "Manual cleanup did not complete"); cleanupGate = null;
-            Check(feedback.Text.Contains("已回收系统工作集") && Find<TextBlock>(window, "StatusLabel").Text.Contains("清理完成"), "Manual cleanup completion appears inline and in the status bar");
+            Check(feedback.IsVisible && feedback.Text.Contains("已回收系统工作集"), "Manual cleanup completion appears inline");
             Check(memoryBox.ManualMemoryMb == 7168 && store.Load().MemoryMb != 7168 && !store.Load().CleanMemoryBeforeLaunch, "Immediate cleanup preserves unsaved settings without enabling automatic cleanup");
             Check(!Find<TextBox>(window, "LogBox").Text.Contains("游戏进程已启动"), "Immediate cleanup never starts a game");
             foreach (var size in new[] { (1240d, 830d), (1020d, 700d) })
@@ -164,14 +215,14 @@ internal static class Program
             window.Width = 1240; window.Height = 830;
             foreach (var outcome in new[] { MemoryCleanupOutcome.AuthorizationDeclined, MemoryCleanupOutcome.WorkingSetsOnly, MemoryCleanupOutcome.Failed })
             {
-                cleanupOutcome = outcome; Click(button); await WaitUntil(() => button.IsEnabled, "Manual cleanup result did not recover");
+                cleanupOutcome = outcome; ConfirmCleanup(); await WaitUntil(() => button.IsEnabled, "Manual cleanup result did not recover");
                 Check(feedback.Text.Contains(new MemoryCleanupResult(outcome).Summary) && !feedback.Text.Contains("继续启动"), "Manual result uses standalone feedback: " + outcome);
             }
-            cleanupThrows = true; Click(button); await WaitUntil(() => button.IsEnabled, "Manual cleanup failure did not recover");
+            cleanupThrows = true; ConfirmCleanup(); await WaitUntil(() => button.IsEnabled, "Manual cleanup failure did not recover");
             Check(feedback.Text.Contains("模拟内存清理失败") && !app.Windows.OfType<MessageWindow>().Any(), "Manual cleanup failure remains visible without a blocking dialog");
             cleanupThrows = false; cleanupOutcome = MemoryCleanupOutcome.Completed;
             cleanupGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var beforeCancel = cleanupCalls; Click(button); await WaitUntil(() => cleanupCalls > beforeCancel, "Cancelable cleanup did not start");
+            var beforeCancel = cleanupCalls; ConfirmCleanup(); await WaitUntil(() => cleanupCalls > beforeCancel, "Cancelable cleanup did not start");
             Click(Find<Button>(window, "CancelButton")); await WaitUntil(() => button.IsEnabled, "Canceled cleanup did not recover"); cleanupGate = null;
             Check(feedback.Text.Contains("已取消") && button.Content as string == "立即清理", "Canceling manual cleanup restores the button and shows the canceled state");
             memoryBox.ManualMemoryMb = originalMemory; Find<TextBox>(window, "LogBox").Clear();
@@ -382,6 +433,7 @@ internal static class Program
                     Console.WriteLine($"ALL {checks} APPEARANCE / SKIN UI CHECKS PASSED"); return;
                 }
                 Find<RadioButton>(window, "NavSettings").IsChecked = true;
+                window.SelectSettingsSection(4);
                 window.UpdateLayout();
                 var sourceChoice = Find<ComboBox>(window, "SourceBox");
                 sourceChoice.BringIntoView(); window.UpdateLayout(); await Task.Delay(60);
@@ -396,12 +448,14 @@ internal static class Program
                 if (captureRoot is not null) App.SaveCapture(sourcePanel, Path.Combine(captureRoot, "DownloadSource-Dropdown.png"));
                 sourceChoice.IsDropDownOpen = false; sourceChoice.SelectedIndex = 0;
                 Capture(window, "DownloadSettings-ClientIdHidden");
+                window.SelectSettingsSection(1); window.UpdateLayout();
                 var javaChoice = Find<ComboBox>(window, "JavaBox");
                 var javaEditor = (TextBox)javaChoice.Template.FindName("PART_EditableTextBox", javaChoice);
                 javaEditor.Text = "F:\\custom Java\\bin\\java.exe";
                 Check(javaChoice.Text == javaEditor.Text, "Styled editable combo preserves manual Java input");
                 javaEditor.Clear();
                 Capture(window, "Settings");
+                window.SelectSettingsSection(2); window.UpdateLayout();
                 Find<MemoryAllocationEditor>(window, "GlobalMemoryEditor").MemorySlider.Value = 6144;
                 Click(Button(window, "保存设置"));
                 Check(store.Load().MemoryMb == 6144, "Settings form persists memory");
@@ -416,13 +470,13 @@ internal static class Program
                 var managerState = store.Load();
                 var managerCard = new InstanceCard(card.Instance, managerState.For(card.Id));
                 var manager = new InstanceWindow(window, managerCard, managerState, () => store.Save(managerState)) { Left = -15000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
-                manager.Show(); ExpandInstanceSettings(manager);
-                Check(!Descendants<ComboBox>(manager).Single(box => box.Name == "InstanceJavaBox").IsEnabled, "Instance runtime fields inherit global settings until independent mode is enabled");
+                manager.Show(); manager.Page.SelectSection(1); manager.UpdateLayout();
+                Check(!Descendants<InstanceSettingRow>(manager).Single(row => row.Name == "InstanceJavaSetting").IsEnabled, "The Java card inherits global settings and stays locked until independent mode is enabled");
+                manager.Page.SelectSection(0); manager.UpdateLayout();
                 var favorite = Descendants<CheckBox>(manager).Single(box => box.Name == "FavoriteBox");
                 var toggleFavorite = (IToggleProvider)new CheckBoxAutomationPeer(favorite).GetPattern(PatternInterface.Toggle)!;
                 toggleFavorite.Toggle();
-                var checkMark = (FrameworkElement)favorite.Template.FindName("CheckMark", favorite);
-                Check(favorite.IsChecked == true && checkMark.Visibility == Visibility.Visible, "Styled checkbox toggles and displays checked state");
+                Check(favorite.IsChecked == true && Equals(favorite.Content, "★ 已收藏"), "The favorite button toggles and displays checked state through the checkbox automation pattern");
                 var editMenu = nameMenu(manager);
                 var editor = Descendants<TextBox>(manager).First(t => t.Text == "Alpha");
                 // The menu-routing check does not need the desktop clipboard. Avoid
@@ -433,6 +487,7 @@ internal static class Program
                 Check(selectAll.CommandTarget == editor, "Text context menu routes commands to its editor");
                 if (captureRoot is not null) App.SaveCapture(editMenu, Path.Combine(captureRoot, "Text-ContextMenu.png"));
                 editMenu.IsOpen = false;
+                manager.Page.SelectSection(2); manager.UpdateLayout();
                 _ = window.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     var modWindow = app.Windows.OfType<ModManagerWindow>().Single(); modWindow.UpdateLayout();
@@ -440,11 +495,13 @@ internal static class Program
                     Check(!ModFiles.List(card.Instance.Directory).Single().Enabled, "Mod manager disables a real mod file");
                     Capture(modWindow, "ModManager"); Click(Button(modWindow, "关闭"));
                 })); Click(Button(manager, "管理模组"));
+                manager.Page.SelectSection(0);
                 manager.UpdateLayout(); Capture(manager, "InstanceManager");
                 var nameBox = Descendants<TextBox>(manager).First(t => t.Text == "Alpha"); nameBox.Text = "Renamed Alpha";
                 Click(Button(manager, "保存设置"));
                 Check(store.Load().For("Alpha").DisplayName == "Renamed Alpha", "Display rename preserves version directory");
                 Check(Directory.Exists(card.Instance.Directory), "Rename leaves game files intact");
+                manager.Close();
                 var message = new MessageWindow(window, "移除账号", "移除这个玩家账号？本地游戏和存档会保留。", "移除账号", true) { Left = -15000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual };
                 message.Loaded += (_, _) => { Capture(message, "Confirmation"); Check(Button(message, "取消").IsDefault, "Confirmation defaults to cancel"); Click(Button(message, "取消")); };
                 Check(message.ShowDialog() == false, "Themed confirmation preserves cancellation");
@@ -462,8 +519,9 @@ internal static class Program
                 var java = candidates.First(j => j.Is64Bit && j.Major >= 17 && File.Exists(Path.Combine(Path.GetDirectoryName(j.Path)!, "javac.exe")));
                 var detectingState = store.Load();
                 var detecting = new InstanceWindow(window, new InstanceCard(card.Instance, detectingState.For(card.Id)), detectingState, () => { }) { Left = -15000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
-                detecting.Show(); ExpandInstanceSettings(detecting);
+                detecting.Show(); detecting.Page.SelectSection(1); detecting.UpdateLayout();
                 Descendants<CheckBox>(detecting).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = true;
+                ExpandInstanceSettings(detecting);
                 var detectButton = Button(detecting, "检测"); Click(detectButton);
                 await WaitUntil(() => detectButton.IsEnabled, "Per-version Java detection did not finish");
                 var detectedChoices = Descendants<ComboBox>(detecting).Single(box => box.Name == "InstanceJavaBox");
@@ -475,7 +533,7 @@ internal static class Program
                 Check(pinnedSave.TransformToAncestor(detecting).Transform(new Point(0, pinnedSave.ActualHeight)).Y < detecting.ActualHeight, "Instance settings keep the save action visible below the scrolling form");
                 detecting.Close();
                 var source = Path.Combine(root, "IslandUiFixture.java");
-                File.WriteAllText(source, "public class IslandUiFixture { public static void main(String[] a) throws Exception { System.out.println(\"ISLAND_UI_PROCESS_OK\"); System.out.println(\"WORKING_DIRECTORY=\" + System.getProperty(\"user.dir\")); System.out.println(\"JVM_SETTING=\" + System.getProperty(\"island.ui.setting\")); for (String arg : a) System.out.println(\"GAME_ARG=\" + arg); System.err.println(\"ISLAND_STDERR_OK\"); String hold = System.getProperty(\"island.ui.hold\"); long until = System.currentTimeMillis() + 30000; while (hold != null && new java.io.File(hold).exists() && System.currentTimeMillis() < until) Thread.sleep(40); } }", new UTF8Encoding(false));
+                File.WriteAllText(source, "public class IslandUiFixture { public static void main(String[] a) throws Exception { System.out.println(\"ISLAND_UI_PROCESS_OK\"); System.out.println(\"WORKING_DIRECTORY=\" + System.getProperty(\"user.dir\")); System.out.println(\"JVM_SETTING=\" + System.getProperty(\"island.ui.setting\")); for (String arg : a) System.out.println(\"GAME_ARG=\" + arg); System.err.println(\"ISLAND_STDERR_OK\"); String hold = System.getProperty(\"island.ui.hold\"); long until = System.currentTimeMillis() + 30000; while (hold != null && new java.io.File(hold).exists() && System.currentTimeMillis() < until) Thread.sleep(40); if (hold != null && !new java.io.File(hold).exists()) { System.out.println(\"Finished\"); new java.io.File(hold + \".done\").createNewFile(); } } }", new UTF8Encoding(false));
                 var compileInfo = new ProcessStartInfo(Path.Combine(Path.GetDirectoryName(java.Path)!, "javac.exe")) { UseShellExecute = false, CreateNoWindow = true };
                 foreach (var arg in new[] { "--release", "8", "-encoding", "UTF-8", source }) compileInfo.ArgumentList.Add(arg);
                 using (var compile = Process.Start(compileInfo)!) { await compile.WaitForExitAsync(); Check(compile.ExitCode == 0, "Compile UI game fixture"); }
@@ -525,6 +583,7 @@ internal static class Program
                 {
                     var dialog = (InstancePage)window.ActiveManagementPage!; ExpandInstanceSettings(dialog);
                     Descendants<CheckBox>(dialog).Single(box => box.Name == "FavoriteBox").IsChecked = true; Click(Button(dialog, "保存设置"));
+                    Click(dialog.BackButton);
                 }));
                 ManageSelectedInstance(window);
                 SelectFolder(window, state.GameDirectory); Find<RadioButton>(window, "FilterFavorites").IsChecked = true;
@@ -546,9 +605,10 @@ internal static class Program
                 Check(GameFolder.SamePath(store.Load().GameDirectory, state.GameDirectory) && logBox.Text.Contains("WORKING_DIRECTORY=" + card.Instance.Directory), "One-click continue launches the selected instance and its save");
                 Check(cleanupCalls == 0 && !logBox.Text.Contains("内存清理："), "Disabled setting bypasses cleanup for both launch entries");
                 Find<RadioButton>(window, "NavSettings").IsChecked = true;
+                window.SelectSettingsSection(2);
                 var cleanupBox = Find<CheckBox>(window, "CleanMemoryBeforeLaunchBox"); cleanupBox.IsChecked = true;
                 cleanupBox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Check(store.Load().CleanMemoryBeforeLaunch, "Clicking the memory-cleanup option saves it immediately without a separate settings confirmation");
+                Check(!store.Load().CleanMemoryBeforeLaunch && Find<Button>(window, "SaveSettingsButton").IsEnabled, "Pre-launch cleanup stays pending until the settings are saved");
                 Click(Button(window, "保存设置"));
                 Check(store.Load().CleanMemoryBeforeLaunch, "Saving global settings enables pre-launch memory cleanup");
                 cleanupBox.BringIntoView(); window.UpdateLayout(); Capture(window, "MemoryCleanupSettings");
@@ -560,14 +620,14 @@ internal static class Program
                 cleanupGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 logBox.Clear(); Click(Find<Button>(window, "LaunchButton"));
                 await WaitUntil(() => cleanupCalls == 1, "Pre-launch cleanup did not start");
-                Check(window.DollMemoryFeedback.IsOpen && !logBox.Text.Contains("游戏进程已启动")
-                    && ((TextBlock)((Border)window.DollMemoryFeedback.Child).Child).Text.Contains("清理结束后再启动"), "A visible progress popup accompanies cleanup and the game waits for it to finish");
-                if (captureRoot is not null) App.SaveCapture((FrameworkElement)window.DollMemoryFeedback.Child, Path.Combine(captureRoot, "PreLaunch-Memory-Progress.png"));
+                Check(window.MemoryFeedbackHost.Child is not null && !logBox.Text.Contains("游戏进程已启动")
+                    && System.Windows.Automation.AutomationProperties.GetName(window.MemoryFeedbackHost.Child).Contains("清理结束后再启动"), "A visible progress popup accompanies cleanup and the game waits for it to finish");
+                if (captureRoot is not null) App.SaveCapture(window.MemoryFeedbackHost, Path.Combine(captureRoot, "PreLaunch-Memory-Progress.png"));
                 cleanupGate.SetResult(); cleanupGate = null;
                 await WaitUntil(() => logBox.Text.Contains("游戏已退出") && Find<Button>(window, "LaunchButton").IsEnabled, "Launch after cleanup did not finish");
                 Check(cleanupCalls == 1 && logBox.Text.IndexOf("已回收系统工作集", StringComparison.Ordinal) < logBox.Text.IndexOf("内存：", StringComparison.Ordinal) && logBox.Text.Contains("退出码 0"), "Launch awaits exactly one cleanup before memory allocation and the real fixture JVM");
-                Check(window.DollMemoryFeedback.IsOpen && ((TextBlock)((Border)window.DollMemoryFeedback.Child).Child).Text.Contains("本次释放："), "Automatic cleanup shows the measured released memory in a small result popup");
-                if (captureRoot is not null) App.SaveCapture((FrameworkElement)window.DollMemoryFeedback.Child, Path.Combine(captureRoot, "PreLaunch-Memory-Result.png"));
+                Check(window.MemoryFeedbackHost.Child is not null && System.Windows.Automation.AutomationProperties.GetName(window.MemoryFeedbackHost.Child).Contains("可用内存"), "Automatic cleanup shows the measured released memory in a small result popup");
+                if (captureRoot is not null) App.SaveCapture(window.MemoryFeedbackHost, Path.Combine(captureRoot, "PreLaunch-Memory-Result.png"));
                 await WaitUntil(() => Find<Button>(window, "ContinueButton").IsEnabled, "Continue did not become available after refreshing the world");
                 cleanupOutcome = MemoryCleanupOutcome.AuthorizationDeclined; logBox.Clear(); Click(Find<Button>(window, "ContinueButton"));
                 await WaitUntil(() => logBox.Text.Contains("游戏已退出") && Find<Button>(window, "LaunchButton").IsEnabled, "Continue after declined authorization did not finish");
@@ -601,8 +661,11 @@ internal static class Program
                 Check(store.Load().GameFolders.Count == 3 && store.Load().GameFolders.Any(f => f.Name == "模组收藏"), "Canceling import preserves existing folder names and does not add duplicates");
                 void EditSelected(Action<InstancePage> edit)
                 {
-                    _ = window.Dispatcher.BeginInvoke(new Action(() => { var dialog = (InstancePage)window.ActiveManagementPage!; ExpandInstanceSettings(dialog); edit(dialog); }));
                     ManageSelectedInstance(window);
+                    var page = (InstancePage)window.ActiveManagementPage!;
+                    page.SelectSection(1); ExpandInstanceSettings(page);
+                    edit(page);
+                    if (ReferenceEquals(window.ActiveManagementPage, page)) Click(page.BackButton);
                 }
                 void SetIsolation(VersionIsolation mode)
                 {
@@ -623,6 +686,7 @@ internal static class Program
                 EditSelected(dialog =>
                 {
                     Descendants<CheckBox>(dialog).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = true;
+                    ExpandInstanceSettings(dialog);
                     var choice = Descendants<ComboBox>(dialog).Single(box => box.Name == "InstanceJavaBox");
                     choice.SelectedItem = null; choice.Text = Path.Combine(root, "missing-java.exe"); Click(Button(dialog, "保存设置"));
                     Check(dialog.IsVisible && Descendants<TextBlock>(dialog).Any(block => block.Text.Contains("Java 路径不存在")), "Per-version settings reject a missing Java path without closing");
@@ -644,6 +708,7 @@ internal static class Program
                 Check(store.Load().ActiveGameFolder.Isolation == VersionIsolation.Disabled && ((InstanceCard)Find<ListBox>(window, "InstanceList").SelectedItem).RuntimeDirectory == otherRoot, "Folder isolation form persists disabled mode and updates resolved runtime directory");
                 EditSelected(dialog =>
                 {
+                    dialog.SelectSection(2); dialog.UpdateLayout();
                     _ = window.Dispatcher.BeginInvoke(new Action(() =>
                     {
                         var modWindow = (ModManagerPage)window.ActiveManagementPage!; modWindow.UpdateLayout(); var list = Descendants<ListView>(modWindow).Single();
@@ -652,7 +717,7 @@ internal static class Program
                         Check(!ModFiles.List(otherRoot).Single().Enabled && ModFiles.List(otherInstance).Count == 0, "Shared mod toggle changes only the resolved root mod file");
                         Capture(modWindow, "ModManager-Shared"); Click(Button(modWindow, "返回"));
                     })); Click(Button(dialog, "管理模组")); window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-                    Capture(dialog, "InstanceManager-Shared"); Click(Button(dialog, "返回"));
+                    Capture(dialog, "InstanceManager-Shared");
                 });
                 await WaitUntil(() => Find<TextBlock>(window, "RecentWorldName").Text == "共享地图（测试地图）", "Shared world metadata did not finish loading");
                 Check(Find<TextBlock>(window, "RecentWorldName").Text == "共享地图（测试地图）", "Recent play reads shared root world metadata");
@@ -667,6 +732,10 @@ internal static class Program
                 Find<ListBox>(window, "InstanceList").SelectedItem = Find<ListBox>(window, "InstanceList").Items.Cast<InstanceCard>().Single(c => c.Id == "Alpha");
                 Find<RadioButton>(window, "NavSettings").IsChecked = true;
                 Find<MemoryAllocationEditor>(window, "GlobalMemoryEditor").AutomaticOption.IsChecked = true;
+                window.SelectSettingsSection(3); window.UpdateLayout();
+                var jvmHost = Find<ContentControl>(window, "JvmHost");
+                Descendants<Expander>(jvmHost).Single(item => item.Name == "GlobalAdvancedJvmOptions").IsExpanded = true;
+                window.UpdateLayout();
                 var globalArguments = Descendants<TextBox>(window).Single(box => box.Name == "ExtraJvmArgumentsBox");
                 globalArguments.Text = "-Disland.ui.setting=global"; Click(Button(window, "保存设置"));
                 var globalEditor = Descendants<JvmSettingsEditor>(window).Single();
@@ -682,8 +751,9 @@ internal static class Program
                 Find<RadioButton>(window, "NavLibrary").IsChecked = true;
                 EditSelected(dialog =>
                 {
+                    var memory = Descendants<MemoryAllocationEditor>(dialog).Single();
                     Descendants<CheckBox>(dialog).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = false;
-                    Check(!Descendants<MemoryAllocationEditor>(dialog).Single().MemorySlider.IsEnabled, "Restoring global mode disables independent memory input");
+                    Check(!memory.MemorySlider.IsEnabled, "Restoring global mode disables independent memory input");
                     Click(Button(dialog, "保存设置"));
                 });
                 Check(!store.Load().For("Alpha").HasIndependentSettings, "Restoring global mode clears all Java, memory and JVM overrides");
@@ -700,6 +770,7 @@ internal static class Program
                 EditSelected(dialog =>
                 {
                     Descendants<CheckBox>(dialog).Single(box => box.Name == "IndependentRuntimeBox").IsChecked = true;
+                    ExpandInstanceSettings(dialog);
                     Descendants<MemoryAllocationEditor>(dialog).Single().CustomOption.IsChecked = true;
                     Descendants<MemoryAllocationEditor>(dialog).Single().MemorySlider.Value = 1024;
                     Descendants<InstanceSettingRow>(dialog).Single(row => row.Name == "InstanceAdvancedSetting").Expanded = true; dialog.UpdateLayout();
@@ -767,7 +838,7 @@ internal static class Program
                     WindowOutlineUiTests.Verify(window, Check);
                     Capture(window, "ResponsiveCards-" + (int)size.Item1);
                 }
-                Check(!Find<TextBlock>(window, "StatusLabel").IsVisible, "Launch footer status text stays hidden");
+                Check(window.FindName("StatusLabel") is null, "The unused footer status control is removed");
                 window.Width = 1240; window.Height = 830; window.UpdateLayout();
                 var libraryList = Find<ListBox>(window, "InstanceList");
                 libraryList.SelectedItem = libraryList.Items.Cast<InstanceCard>().Single(item => item.Id == "Beta");
@@ -783,10 +854,10 @@ internal static class Program
                 libraryList.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent, Source = Star("Alpha") }); await Task.Delay(30);
                 Check(!accidentalManager, "Double-clicking the favorite control does not open instance settings");
                 Find<RadioButton>(window, "NavSettings").IsChecked = true;
-                Click(Descendants<Button>(window).Single(button => button.Name == "ThemePresetButton" && button.Tag as string == "#32699B")); window.UpdateLayout();
+                Click(Descendants<Button>(window).Single(button => button.Name == "ThemePresetButton" && button.Tag as string == "#06B6D4")); window.UpdateLayout();
                 var themePreview = (AppearancePreview)Find<ContentControl>(window, "AppearancePreviewHost").Content;
                 var appliedTheme = ((SolidColorBrush)Find<Button>(window, "LaunchButton").Background).Color;
-                Check(themePreview.RenderContext.ThemeColor == "#32699B" && appliedTheme == (Color)ColorConverter.ConvertFromString("#32699B") && store.Load().ThemeColor == "#32699B",
+                Check(themePreview.RenderContext.ThemeColor == "#06B6D4" && appliedTheme == (Color)ColorConverter.ConvertFromString("#06B6D4") && store.Load().ThemeColor == "#06B6D4",
                     "Theme preset immediately changes the live launch button and persists the selected color");
                 Click(Find<Button>(window, "OpenAppearanceButton")); window.UpdateLayout();
                 Find<TextBox>(window, "ThemeColorBox").Text = "#D7B84A"; window.UpdateLayout();

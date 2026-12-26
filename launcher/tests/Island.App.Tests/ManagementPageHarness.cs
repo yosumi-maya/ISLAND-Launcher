@@ -29,10 +29,12 @@ internal class ManagementPageHarness : Window
 }
 internal sealed class InstanceWindow : ManagementPageHarness
 {
+    public InstancePage Page { get; }
     public InstanceWindow(Window owner, InstanceCard card, LauncherState state, Action save)
     {
         Owner = owner; Width = 700;
-        Attach(new InstancePage(owner, card, state, save, () => new ModManagerWindow(this, card).ShowDialog()));
+        Page = new InstancePage(owner, card, state, save, () => new ModManagerWindow(this, card).ShowDialog());
+        Attach(Page);
     }
 }
 internal sealed class ModManagerWindow : ManagementPageHarness

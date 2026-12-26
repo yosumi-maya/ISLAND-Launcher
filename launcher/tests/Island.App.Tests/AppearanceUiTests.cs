@@ -9,6 +9,9 @@ using Island.Core;
 
 internal static class AppearanceUiTests
 {
+    private static void SaveAppearance(MainWindow window) =>
+        ((Button)window.FindName("SaveAppearanceButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
     private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -27,6 +30,16 @@ internal static class AppearanceUiTests
         while (!predicate() && DateTime.UtcNow < deadline) await Task.Delay(30);
         if (!predicate()) throw new Exception("Appearance preview did not finish");
     }
+    private static void ConfirmReset(MainWindow window, AppearanceEditor editor)
+    {
+        _ = window.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var confirmation = Application.Current.Windows.OfType<MessageWindow>().Single(dialog => dialog.Title == "重置全部背景与材质");
+            Click(confirmation, "重置全部");
+        }), System.Windows.Threading.DispatcherPriority.Background);
+        Click(editor, "重置全部背景与材质");
+    }
+
     public static string MakeImage(string root)
     {
         var image = new DrawingVisual();
@@ -38,6 +51,65 @@ internal static class AppearanceUiTests
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var path = Path.Combine(root, "背景 测试.png"); using var file = File.Create(path); encoder.Save(file); return path;
     }
+    private static async Task VerifyThemeColorFlow(MainWindow window, LauncherStore store, AppearancePreview preview,
+        Action<bool, string> check, Action<Window, string> capture)
+    {
+        T Find<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
+        void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        var applied = store.Load().ThemeColor;
+        var pasted = applied == "#3B6387" ? "#7856A4" : "#3B6387";
+        var digits = pasted[1..].ToLowerInvariant();
+        var accent = Find<TextBox>("ThemeColorBox");
+        var palette = Find<ColorPalette>("ThemeColorPalette");
+        var save = Find<Button>("SaveAppearanceButton");
+        var revert = Find<Button>("DiscardAppearanceButton");
+        check(!save.IsEnabled && !revert.IsEnabled && Find<TextBlock>("AppliedThemeColorValue").Text == applied,
+            "The color editor opens with the applied color and no pending changes");
+
+        var swatch = Children<Button>(palette).First(button => button.Name == "SurfaceColorPreset" && button.Tag as string != applied);
+        var chosen = (string)swatch.Tag;
+        Press(swatch);
+        await Preview(() => preview.RenderContext.ThemeColor == chosen);
+        check(palette.SelectedColor == chosen && accent.Text == chosen && save.IsEnabled && revert.IsEnabled
+            && store.Load().ThemeColor == applied && AppearanceRenderer.ThemeColor == applied,
+            "Theme swatches update the field, palette and draft preview without applying the color");
+        Press(Control<Button>(palette, "ColorPaletteToggle"));
+        window.UpdateLayout(); await Task.Delay(100);
+        capture(window, "Theme-Color-Picker");
+        Press(Control<Button>(palette, "ColorPaletteToggle"));
+
+        accent.Text = $"  {digits}  ";
+        check(save.IsEnabled && preview.RenderContext.ThemeColor == pasted && palette.SelectedColor == pasted,
+            "Pasted lowercase hex without a hash normalizes into a preview color");
+        accent.Text = "#ZZZZZZ";
+        check(!save.IsEnabled && preview.RenderContext.ThemeColor == pasted && Find<TextBlock>("ThemeColorStatus").Text.Contains("6 位"),
+            "Invalid theme input leaves the last valid preview visible and blocks saving with field feedback");
+
+        var regionButtons = Find<Panel>("AppearanceRegionButtons").Children.OfType<Button>();
+        Press(regionButtons.Single(button => (SurfaceArea)button.Tag == SurfaceArea.Instances));
+        check(preview.SelectedArea == SurfaceArea.Instances && Find<Border>("ThemeSettingsSection").Visibility == Visibility.Collapsed,
+            "The visible region buttons can select a card without clicking the miniature");
+        Press(regionButtons.Single(button => (SurfaceArea)button.Tag == SurfaceArea.Window));
+        check(accent.Text == "#ZZZZZZ" && Find<Border>("ThemeSettingsSection").IsVisible,
+            "Returning to the theme field keeps pending input available for correction");
+        Press(revert);
+        check(accent.Text == applied && preview.RenderContext.ThemeColor == applied && !save.IsEnabled && !revert.IsEnabled,
+            "Discard restores the applied appearance and clears validation and pending changes");
+
+        accent.Text = digits;
+        Press(Find<Button>("AppearanceBackButton"));
+        Press(Find<Button>("SaveSettingsButton"));
+        check(store.Load().ThemeColor == applied && AppearanceRenderer.ThemeColor == applied && palette.SelectedColor == pasted,
+            "Saving launcher runtime settings leaves a hidden appearance draft pending");
+        Press(Find<Button>("OpenAppearanceButton"));
+        Press(save);
+        check(store.Load().ThemeColor == pasted && AppearanceRenderer.ThemeColor == pasted && accent.Text == pasted
+            && Find<TextBlock>("AppliedThemeColorValue").Text == pasted && !save.IsEnabled,
+            "Appearance save applies and persists the normalized hex at once");
+        accent.Text = applied;
+        Press(save);
+    }
+
     public static async Task Run(MainWindow window, LauncherStore store, string sourceImage, Action<bool, string> check, Action<Window, string> capture)
     {
         ((RadioButton)window.FindName("NavSettings")).IsChecked = true; window.UpdateLayout();
@@ -47,10 +119,11 @@ internal static class AppearanceUiTests
         await VerifyQuickSettings(window, store, check, capture);
         ((Button)window.FindName("OpenAppearanceButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); window.UpdateLayout();
         var page = (Grid)window.FindName("AppearancePage");
-        check(page.Visibility == Visibility.Visible && settings.Visibility == Visibility.Collapsed && !Children<Button>(page).Any(button => button.Name == "ThemePresetButton"),
+        check(page.Visibility == Visibility.Visible && !settings.IsVisible && !Children<Button>(page).Any(button => button.Name == "ThemePresetButton"),
             "Appearance button opens the dedicated editor without duplicating quick theme presets");
         var editor = (AppearanceEditor)((ContentControl)window.FindName("BackgroundAppearanceHost")).Content;
         var preview = (AppearancePreview)((ContentControl)window.FindName("AppearancePreviewHost")).Content;
+        await VerifyThemeColorFlow(window, store, preview, check, capture);
         var draft = preview.RenderContext;
         void Select(SurfaceArea area)
         {
@@ -83,7 +156,7 @@ internal static class AppearanceUiTests
                 foreach (var notice in Application.Current.Windows.OfType<MessageWindow>().Where(dialog => dialog.Owner == window).ToArray())
                 { saveFailureShown = true; notice.Close(); }
             }));
-            Click(editor, "保存外观设置");
+            SaveAppearance(window);
         }
         check(saveFailureShown && AppearanceRenderer.Current.Window == committedBackground && store.Load().Appearance.Window == committedBackground
             && Math.Abs(WindowMaterials.ReadOpacity(window) - 1) < .01,
@@ -92,7 +165,7 @@ internal static class AppearanceUiTests
         check(AppearanceRenderer.Current.Window == committedBackground && draft.Current.Window.Color == "#72B4E0",
             "Leaving the editor retains the draft without applying it to the launcher");
         ((Button)window.FindName("OpenAppearanceButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); window.UpdateLayout();
-        Click(editor, "重置全部背景与材质");
+        ConfirmReset(window, editor);
         await Preview(() => draft.Current.Window.Material == SurfaceMaterial.Solid && draft.Current.WindowOpacity == 1);
         Select(SurfaceArea.Instances);
         var palette = Children<ColorPalette>(editor).Single();
@@ -132,13 +205,13 @@ internal static class AppearanceUiTests
             check(paletteBottom <= settingsScroll.ActualHeight, $"Color palette can be brought fully into view at {(int)size.Item1}px");
             capture(window, "ColorPalette-" + (int)size.Item1);
         }
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         check(store.Load().Appearance.Instances.Color == "#38BDF8" && store.Load().Appearance.Hero.Color.Length == 0, "Saving a palette color changes only the selected surface");
         Control<CheckBox>(editor, "FollowSurfaceTheme").IsChecked = true;
         await Preview(() => draft.Current.Instances.Color.Length == 0);
         check(Control<TextBox>(editor, "SurfaceColorBox").Text == "#FFFFFF" && !Control<TextBox>(editor, "SurfaceColorBox").IsEnabled,
             "Following the theme restores the actual surface color instead of a fixed green value");
-        Click(editor, "重置此区域"); Click(editor, "保存外观设置");
+        Click(editor, "重置此区域"); SaveAppearance(window);
         Control<Button>(palette, "ColorPaletteToggle").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); window.UpdateLayout();
         check(!Children<ComboBox>(page).Any() && Children<Button>(preview).Select(button => button.Tag).Distinct().Count() == 8 && Children<RadioButton>(editor).Count(button => button.Tag is SurfaceMaterial) == 3,
             "Appearance uses eight clickable preview regions and three material buttons without dropdowns");
@@ -153,10 +226,10 @@ internal static class AppearanceUiTests
         await Preview(() => draft.Current.Content.Material == SurfaceMaterial.Gaussian && draft.Current.Content.Opacity == .82);
         check(AppearanceRenderer.Current.Content.Material == SurfaceMaterial.Solid && AppearanceRenderer.Current.Window == committedBackground,
             "The content module has an independent unsaved material without changing the outer window background");
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         check(store.Load().Appearance.Content.Material == SurfaceMaterial.Gaussian && AppearanceRenderer.Current.Content.Opacity == .82,
             "Saving applies and persists the content module independently");
-        Click(editor, "重置此区域"); Click(editor, "保存外观设置");
+        Click(editor, "重置此区域"); SaveAppearance(window);
         var mapButton = Children<Button>(preview).Single(button => button.Tag is SurfaceArea.RecentMap);
         var hitPoint = mapButton.TransformToAncestor(preview).Transform(new Point(mapButton.ActualWidth / 2, mapButton.ActualHeight / 2));
         var hit = preview.InputHitTest(hitPoint) as DependencyObject;
@@ -196,13 +269,13 @@ internal static class AppearanceUiTests
         check(Math.Abs(WindowMaterials.ReadOpacity(window) - 1) < .01 && AppearanceRenderer.Current.Window.ImagePath.Length == 0
             && store.Load().Appearance.WindowOpacity == 1 && Children<Canvas>(preview).First().Opacity == .65,
             "Unsaved window alpha fades only the miniature, and unsaved images do not reach the live launcher");
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         await Preview(() => Math.Abs(WindowMaterials.ReadOpacity(window) - .65) < .01);
         check(AppearanceRenderer.Current.Window.ImagePath.Length > 0, "Saving applies the draft images and native window alpha together");
         window.Width = 1020; window.Height = 700; window.UpdateLayout(); await Task.Delay(100);
         check(Math.Abs(WindowMaterials.ReadOpacity(window) - .65) < .01, "Resizing the WPF window preserves the native transparency setting");
         check(WindowOutlineUiTests.HasRoundedRegion(window), "Whole-window transparency and resizing preserve the rounded native window region");
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         var saved = store.Load().Appearance;
         check(saved.WindowOpacity == .65 && saved.Instances.Opacity == .62 && saved.Instances.Color == "#243241", "Dedicated appearance save persists opacity and per-region colors without runtime form validation");
         check(saved.Window.ImagePath != sourceImage && File.Exists(saved.Window.ImagePath) && saved.Hero.ImagePath == saved.Window.ImagePath,
@@ -212,14 +285,14 @@ internal static class AppearanceUiTests
         check(BackgroundImages.Load(saved.Window.ImagePath).PixelWidth == 160, "Moving the original image leaves the saved background usable");
         Select(SurfaceArea.Panels); Control<Slider>(editor, "SurfaceOpacity").Value = 45;
         Material(SurfaceMaterial.LiquidGlass);
-        check(Control<Slider>(editor, "SurfaceBlur").IsEnabled, "Glass exposes adjustable blur");
+        check(Control<Slider>(editor, "SurfaceBlur").IsVisible, "Glass exposes adjustable blur");
         Select(SurfaceArea.Sidebar); Material(SurfaceMaterial.Gaussian); Control<Slider>(editor, "SurfaceOpacity").Value = 70;
-        check(Control<Slider>(editor, "SurfaceBlur").IsEnabled, "Gaussian exposes adjustable blur");
+        check(Control<Slider>(editor, "SurfaceBlur").IsVisible, "Gaussian exposes adjustable blur");
         Select(SurfaceArea.LaunchBar); Material(SurfaceMaterial.LiquidGlass); Control<Slider>(editor, "SurfaceOpacity").Value = 60;
-        check(Control<Slider>(editor, "SurfaceBlur").IsEnabled, "Liquid glass exposes adjustable blur");
+        check(Control<Slider>(editor, "SurfaceBlur").IsVisible, "Liquid glass exposes adjustable blur");
         Select(SurfaceArea.RecentMap); Material(SurfaceMaterial.Gaussian);
         Control<Slider>(editor, "SurfaceOpacity").Value = 75;
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         saved = store.Load().Appearance;
         check(saved.Panels.Material == SurfaceMaterial.LiquidGlass && saved.Sidebar.Material == SurfaceMaterial.Gaussian && saved.Sidebar.Opacity == .7
             && saved.LaunchBar.Material == SurfaceMaterial.LiquidGlass && saved.LaunchBar.Opacity == .6 && saved.RecentMap.Opacity == .75,
@@ -252,18 +325,18 @@ internal static class AppearanceUiTests
             }
             Control<Slider>(editor, "WindowOpacity").Value = 70;
             await Preview(() => draft.Current.WindowOpacity == .7);
-            Click(editor, "保存外观设置");
+            SaveAppearance(window);
             await Preview(() => Math.Abs(WindowMaterials.ReadOpacity(window) - .7) < .01);
             check(WindowMaterials.ReadBackdrop(window) is 0 or 1 && !AppearanceRenderer.NativeWindow, "Supported material preserves adjustable alpha and clears removed native effects: " + material);
             Control<Slider>(editor, "WindowOpacity").Value = 100;
         }
         Material(SurfaceMaterial.Gaussian); Control<Slider>(editor, "WindowOpacity").Value = 70;
-        Click(editor, "保存外观设置");
-        Click(editor, "重置全部背景与材质");
+        SaveAppearance(window);
+        ConfirmReset(window, editor);
         await Preview(() => draft.Current.WindowOpacity == 1 && draft.Current.Window.Material == SurfaceMaterial.Solid);
         check(Math.Abs(WindowMaterials.ReadOpacity(window) - .7) < .01 && AppearanceRenderer.Current.Window.Material == SurfaceMaterial.Gaussian,
             "Reset changes only the draft until save is clicked");
-        Click(editor, "保存外观设置");
+        SaveAppearance(window);
         check(store.Load().Appearance.WindowOpacity == 1 && store.Load().Appearance.Hero.ImagePath.Length == 0 && WindowMaterials.ReadBackdrop(window) is 0 or 1,
             "Reset restores opaque defaults and clears native backdrops / custom images");
         VerifyRendering(saved.Window.ImagePath, check);
@@ -275,7 +348,7 @@ internal static class AppearanceUiTests
         Control<CheckBox>(editor, "FollowSurfaceTheme").IsChecked = false; Control<TextBox>(editor, "SurfaceColorBox").Text = "#bad";
         Select(SurfaceArea.Hero);
         check(editor.SelectedArea == SurfaceArea.Instances && preview.SelectedArea == SurfaceArea.Instances, "Invalid color keeps the preview selection and unsaved field together");
-        Control<TextBox>(editor, "SurfaceColorBox").Text = "#243241"; Click(editor, "重置此区域"); Click(editor, "保存外观设置");
+        Control<TextBox>(editor, "SurfaceColorBox").Text = "#243241"; Click(editor, "重置此区域"); SaveAppearance(window);
         File.WriteAllText(sourceImage, "not an image");
         bool invalid = false; try { BackgroundImages.Load(sourceImage); } catch (Exception) { invalid = true; }
         check(invalid, "Reject an invalid background image without changing saved appearance");
@@ -292,14 +365,14 @@ internal static class AppearanceUiTests
     }
     public static async Task VerifyQuickSettings(MainWindow window, LauncherStore store, Action<bool, string> check, Action<Window, string> capture)
     {
+        window.SelectSettingsSection(0);
         var initial = store.Load(); var settings = (ScrollViewer)window.FindName("SettingsPage"); settings.ScrollToTop(); window.UpdateLayout();
         var presets = (WrapPanel)window.FindName("ThemePresetButtons");
-        var modes = (WrapPanel)window.FindName("AppearanceModeButtons");
         var hide = (CheckBox)window.FindName("HideSidebarDollBox"); var doll = (SkinPreview3D)window.FindName("SidebarDoll");
         var preview = (AppearancePreview)((ContentControl)window.FindName("AppearancePreviewHost")).Content;
         var editor = (AppearanceEditor)((ContentControl)window.FindName("BackgroundAppearanceHost")).Content;
-        void Preset(string hex) => Children<Button>(presets).Concat(Children<Button>(modes)).Single(button => button.Tag as string == hex).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        check(presets.Children.Count == 18 && modes.Children.Count == 3 && window.FindName("SaveQuickAppearanceButton") is null, "Accent swatches and full appearance modes are presented separately");
+        void Preset(string hex) => Children<Button>(presets).Single(button => button.Tag as string == hex).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        check(presets.Children.Count == 10 && window.FindName("AppearanceModeButtons") is null && !Children<TextBlock>(settings).Any(t => t.Text == "外观方案") && window.FindName("SaveQuickAppearanceButton") is null, "Settings retain ten accent swatches without the appearance scheme section");
         foreach (var hex in new[] { "#F44336", "#2563EB", "#EC4899", "#EAB308" })
         {
             Preset(hex); window.UpdateLayout();
@@ -311,7 +384,7 @@ internal static class AppearanceUiTests
         var memory = (MemoryAllocationEditor)window.FindName("GlobalMemoryEditor"); var originalMemory = memory.ManualMemoryMb; memory.ManualMemoryMb = 7168;
         Preset("#EC4899"); hide.IsChecked = true; window.UpdateLayout(); memory.ManualMemoryMb = originalMemory;
         check(store.Load().Appearance.HideSidebarDoll && store.Load().ThemeColor == "#EC4899" && doll.Visibility == Visibility.Collapsed && !doll.IsAnimating
-            && ((Button)window.FindName("SidebarAccountButton")).IsVisible && ((Image)window.FindName("SidebarAvatar")).Source is not null,
+            && ((Button)window.FindName("SidebarAccountButton")).Visibility == Visibility.Visible && ((Image)window.FindName("SidebarAvatar")).Source is not null,
             "Presets and the paper doll switch apply without saving or validating unfinished runtime settings");
 
         ((TextBox)window.FindName("ThemeColorBox")).Text = "#C026D3";
@@ -319,7 +392,7 @@ internal static class AppearanceUiTests
         Control<Slider>(editor, "SurfaceOpacity").Value = 31;
         await Preview(() => preview.RenderContext.Current.Instances.Opacity == .31 && preview.RenderContext.ThemeColor == "#C026D3");
         hide.IsChecked = false; window.UpdateLayout();
-        check(!store.Load().Appearance.HideSidebarDoll && doll.IsVisible && store.Load().ThemeColor == "#EC4899" && store.Load().Appearance.Instances.Opacity == 1
+        check(!store.Load().Appearance.HideSidebarDoll && doll.Visibility == Visibility.Visible && store.Load().ThemeColor == "#EC4899" && store.Load().Appearance.Instances.Opacity == 1
             && preview.RenderContext.Current.Instances.Opacity == .31 && preview.RenderContext.ThemeColor == "#C026D3",
             "The immediate paper doll switch preserves pending custom tuning without committing it");
 
@@ -344,51 +417,32 @@ internal static class AppearanceUiTests
             }));
             hide.IsChecked = true;
         }
-        check(failureShown && hide.IsChecked == false && doll.IsVisible && !store.Load().Appearance.HideSidebarDoll,
+        check(failureShown && hide.IsChecked == false && doll.Visibility == Visibility.Visible && !store.Load().Appearance.HideSidebarDoll,
             "A paper doll save failure restores the switch and leaves the actual model visible");
 
         Preset("#2563EB"); window.UpdateLayout();
         check(store.Load().ThemeColor == "#2563EB" && store.Load().Appearance.Instances.Opacity == 1
-            && preview.RenderContext.Current.Instances.Opacity == .31,
-            "A color swatch preserves saved materials and the unsaved surface draft");
+            && preview.RenderContext.Current.Instances.Opacity == .31 && preview.RenderContext.ThemeColor == "#C026D3",
+            "A quick color swatch preserves saved materials and the pending color and surface draft");
 
-        Preset("#00AAC8"); window.UpdateLayout();
-        var glass = store.Load(); var background = glass.Appearance.Window.ImagePath;
-        check(glass.ThemeColor == "#00AAC8" && File.Exists(background) && Path.GetDirectoryName(background) == Path.Combine(store.DirectoryPath, "Backgrounds")
-            && BackgroundImages.Load(background).PixelWidth == 1400 && BackgroundImages.Load(background).PixelHeight == 900,
-            "The glass preset installs its embedded colorful background into the user configuration without a test-file dependency");
-        check(Enum.GetValues<SurfaceArea>().Where(area => area != SurfaceArea.Window).All(area => glass.Appearance.For(area).Material == SurfaceMaterial.LiquidGlass)
-            && glass.Appearance.Content.Opacity == .18 && glass.Appearance.Sidebar.Opacity == .86 && glass.Appearance.Window.ImageTint == .02
-            && AppearanceRenderer.Current == glass.Appearance && ((TextBox)window.FindName("ThemeColorBox")).Text == "#00AAC8",
-            "One click applies the complete glass composition and replaces the pending custom draft");
-        check(glass.SelectedAccountId == initial.SelectedAccountId && glass.Accounts.Count == initial.Accounts.Count && glass.MemoryMb == initial.MemoryMb,
-            "Applying a theme preserves player accounts and runtime preferences");
-        capture(window, "GlassPresetSettings");
-
-        File.WriteAllBytes(background, [1, 2, 3]); Preset("#00AAC8");
-        check(BackgroundImages.Load(background).PixelWidth == 1400, "Choosing the embedded preset repairs its missing or damaged owned background asset");
-        var restored = new MainWindow(store) { Left = -16000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
-        restored.Show(); restored.UpdateLayout();
-        check(AppearanceRenderer.Current.Content.Opacity == .18 && ((SolidColorBrush)((Button)restored.FindName("LaunchButton")).Background).Color == (Color)ColorConverter.ConvertFromString("#00AAC8")
-            && Children<Button>((WrapPanel)restored.FindName("AppearanceModeButtons")).Single(button => button.Tag as string == "#00AAC8").BorderThickness.Left == 1,
-            "A fresh window restores the immediately saved glass theme and its active preset indicator"); restored.Close();
-        Preset("#EC4899"); window.UpdateLayout();
-        check(store.Load().Appearance == glass.Appearance && store.Load().ThemeColor == "#EC4899",
-            "Selecting a new color keeps the chosen glass wallpaper and material configuration");
-        Preset("default"); window.UpdateLayout();
-        check(store.Load().Appearance.Window.ImagePath.Length == 0 && store.Load().Appearance.Instances.Material == SurfaceMaterial.Solid
-            && store.Load().Appearance.Content.Opacity == 1 && store.Load().ThemeColor == "#EC4899",
-            "The explicit default appearance restores neutral surfaces and keeps the chosen accent color");
+        var dark = (CheckBox)window.FindName("DarkThemeBox");
+        var saved = store.Load();
+        dark.IsChecked = true;
+        check(store.Load().Appearance == (saved.Appearance with { DarkTheme = true }) && store.Load().ThemeColor == saved.ThemeColor
+            && preview.RenderContext.Current.Instances.Opacity == .31 && preview.RenderContext.ThemeColor == "#C026D3",
+            "Dark mode preserves saved materials, accent and unsaved custom draft");
+        dark.IsChecked = false;
+        check(store.Load().Appearance == saved.Appearance, "Light mode restores the original palette without resetting surfaces");
         foreach (var size in new[] { (1020d, 700d), (1240d, 830d) })
         {
             window.Width = size.Item1; window.Height = size.Item2; settings.ScrollToTop(); window.UpdateLayout();
             check(Children<Button>(presets).All(button => button.TransformToAncestor(presets).Transform(new Point(button.ActualWidth, 0)).X <= presets.ActualWidth + 1) &&
                 hide.TransformToAncestor(window).Transform(new Point(0, hide.ActualHeight)).Y < window.ActualHeight,
-                $"Seventeen presets and the immediate display switch fit at {(int)size.Item1}px");
+                $"Ten accent swatches and the immediate display switch fit at {(int)size.Item1}px");
             capture(window, "QuickAppearance-" + (int)size.Item1);
         }
         editor.Load(initial.Appearance); hide.IsChecked = initial.Appearance.HideSidebarDoll; ((TextBox)window.FindName("ThemeColorBox")).Text = initial.ThemeColor;
-        Click(editor, "保存外观设置"); window.UpdateLayout();
+        SaveAppearance(window); window.UpdateLayout();
         check(store.Load().Appearance == initial.Appearance && store.Load().ThemeColor == initial.ThemeColor, "Custom save remains available for further tuning after preset selection");
     }
     private static void VerifyRendering(string imagePath, Action<bool, string> check)

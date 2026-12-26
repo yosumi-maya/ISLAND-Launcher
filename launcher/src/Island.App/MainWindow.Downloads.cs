@@ -8,6 +8,32 @@ namespace Island.App;
 
 public partial class MainWindow
 {
+    private InstanceCard? launching;
+    internal static bool Conflicts(DownloadTask? task, InstanceCard instance)
+    {
+        if (task is null) return false;
+        if (task.Work is null)
+            return GameFolder.SamePath(task.TargetDirectory, instance.Instance.Directory) ||
+                (task.Request.Loader != BlockDock.Core.LoaderKind.Vanilla && GameFolder.SamePath(task.Settings.GameDirectory, instance.GameDirectory)
+                    && task.Request.MinecraftVersion.Equals(instance.Id, StringComparison.OrdinalIgnoreCase));
+        var runtime = Path.TrimEndingDirectorySeparator(instance.RuntimeDirectory) + Path.DirectorySeparatorChar;
+        // A shared root covers mods/resources, but not a different isolated versions/<id> tree.
+        return task.Work.TargetFiles.Any(path =>
+        {
+            var target = Path.GetFullPath(path);
+            if (!target.StartsWith(runtime, StringComparison.OrdinalIgnoreCase)) return false;
+            var relative = target[runtime.Length..];
+            return !relative.StartsWith("versions" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || target.StartsWith(instance.Instance.Directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+    private bool CanStartDownload(DownloadTask task)
+    {
+        if (launching is null || !Conflicts(task, launching)) return true;
+        // Resource packs and shaders can be installed while playing, but never replace active mods.
+        return game is { HasExited: false } && task.Work is { } work && work.TargetFiles.All(file =>
+            Path.GetFileName(Path.GetDirectoryName(file)) is "resourcepacks" or "shaderpacks");
+    }
     private Func<bool>? confirmDownloadClose;
     private bool downloadsStopped, stoppingDownloads;
     private void InitializeDownloads(ILauncherDownloads? service, DownloadQueue? queue, Func<bool>? confirmation, IContentDownloads? contentService)
@@ -15,6 +41,12 @@ public partial class MainWindow
         confirmDownloadClose = confirmation;
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Key == Key.Escape && LibraryPage.IsVisible && SearchBox.IsKeyboardFocusWithin && SearchBox.Text.Length > 0)
+            {
+                ClearInstanceSearch(SearchBox, e);
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control) return;
             if (DownloadCenterView.IsVisible && DownloadCenterView.FocusSearch()) e.Handled = true;
             else if (LibraryPage.IsVisible) { SearchBox.Focus(); SearchBox.SelectAll(); e.Handled = true; }
@@ -25,13 +57,13 @@ public partial class MainWindow
             {
                 if (task.Work is null) { state.RememberInstance(task.Name, task.Settings.GameDirectory); store.Save(state); }
                 ReloadLibrary();
-                if (operation is null && game is null) StatusLabel.Text = "●  已安装：" + task.Name;
             }
             catch (Exception ex) { Log("下载已完成，刷新实例列表失败：" + ex.Message); }
         }, service ?? new LauncherDownloads(cacheDirectory: store.DirectoryPath), queue, () => operation is null || game is { HasExited: false }, contentService,
             () => cards.Select(card => new ContentTarget(card.GameDirectory, card.Id,
                 card.DisplayName + " · " + card.FolderName, card.Instance.Minecraft, card.Instance.Loader, card.RuntimeDirectory, card.Isolation)).ToArray(),
             () => Selected?.Key);
+        DownloadCenterView.Queue.CanStart = CanStartDownload;
         DownloadCenterView.QueueChanged += (_, _) =>
         {
             if (!ready) return;

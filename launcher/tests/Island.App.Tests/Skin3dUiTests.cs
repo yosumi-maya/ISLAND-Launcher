@@ -116,10 +116,14 @@ internal static class Skin3dUiTests
         foreach (var size in new[] { (1020d, 700d), (1240d, 830d) })
         {
             window.Width = size.Item1; window.Height = size.Item2; window.UpdateLayout();
-            var bottom = doll.TransformToAncestor(window).Transform(new Point(0, doll.ActualHeight)).Y;
+            var top = doll.TransformToAncestor(window).Transform(new Point()).Y;
+            var bottom = top + doll.ActualHeight;
+            var nav = (FrameworkElement)window.FindName("NavSettings");
+            var navBottom = nav.TransformToAncestor(window).Transform(new Point(0, nav.ActualHeight)).Y;
             var accountTop = ((Button)window.FindName("SidebarAccountButton")).TransformToAncestor(window).Transform(new Point()).Y;
-            check(doll.ActualHeight >= 180 && bottom < accountTop, $"Sidebar doll fits above the account button at {(int)size.Item1}px");
             capture(window, "Skin3D-Sidebar-" + (int)size.Item1);
+            check(double.IsNaN(doll.Height) && doll.ActualHeight >= 100 && top >= navBottom && bottom < accountTop,
+                $"Sidebar doll fills its flexible row between navigation and the account button at {(int)size.Item1}px (nav={navBottom:0}, doll={top:0}–{bottom:0}, account={accountTop:0})");
         }
         var texture = SkinImages.Decode(stored.SkinPng!); var legacy = new CroppedBitmap(texture, new Int32Rect(0, 0, 64, 32));
         var legacyPixels = new byte[64 * 32 * 4]; new FormatConvertedBitmap(legacy, PixelFormats.Bgra32, null, 0).CopyPixels(legacyPixels, 256, 0);

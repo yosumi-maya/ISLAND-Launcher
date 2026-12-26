@@ -1,9 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF>
-    <AssemblyName>岛屿启动器</AssemblyName><RootNamespace>Island.App</RootNamespace><Version>1.2.0</Version>
+    <AssemblyName>岛屿启动器</AssemblyName><RootNamespace>Island.App</RootNamespace><Version>1.3.0</Version>
+    <InformationalVersion>1.3.0</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Island.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../Island.Core/Island.Core.csproj" /></ItemGroup>
   <ItemGroup><Resource Include="Island.ico" /><Resource Include="Assets/InstanceIcons/*.png" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="Assets/Steve.png" LogicalName="Island.App.Steve.png" /><EmbeddedResource Include="Assets/PrismaticGlass.png" LogicalName="Island.App.PrismaticGlass.png" /></ItemGroup>

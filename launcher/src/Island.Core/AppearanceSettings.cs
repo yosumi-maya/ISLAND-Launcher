@@ -5,7 +5,7 @@ namespace Island.Core;
 
 public static class AppearanceSettings
 {
-    public const string DefaultColor = "#2D7568";
+    public const string DefaultColor = "#2563EB";
     public static string NormalizeColor(string? value)
     {
         var color = value?.Trim() ?? "";

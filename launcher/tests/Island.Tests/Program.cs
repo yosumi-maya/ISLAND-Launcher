@@ -59,6 +59,8 @@ try
     }
     await TerracottaTests.RunAsync(root,Check,null,false);
     FolderAndWorldTests.Run(root, Check);
+    await WorldFilesTests.RunAsync(root, Check);
+    if (args.Contains("--world-files-only")) return;
     RemovalTests.Run(root, Check);
     RuntimeSettingsTests.Run(root, Check);
     JvmAndMemoryTests.Run(root, Check);
@@ -231,6 +233,10 @@ try
     var quickPlan = GameLauncher.Prepare(root, fixture with { Profile = quickProfile }, java.Path, 1024, new("TestPlayer", offline.Uuid, "0", false), "中文 存档");
     Check(quickPlan.Arguments.Contains("--quickPlaySingleplayer") && quickPlan.Arguments.Contains("中文 存档") && !quickPlan.Arguments.Any(argument => argument.Contains("island-quick-play")), "Continue enables metadata-gated Quick Play for an existing world");
     await GameLauncher.CleanupNativesAsync(root, quickPlan.NativesDirectory);
+    quickProfile["arguments"]!["game"]!.AsArray().Add(Parse("""{"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]}"""));
+    var multi = GameLauncher.Prepare(root, fixture with { Profile = quickProfile }, java.Path, 1024, new("TestPlayer", offline.Uuid, "0", false), quickPlayServer: "mc.example:25565");
+    Check(multi.Arguments.Contains("--quickPlayMultiplayer") && multi.Arguments.Contains("mc.example:25565") && !multi.Arguments.Contains("--quickPlaySingleplayer"), "Quick Play uses a single destination and validated server address");
+    await GameLauncher.CleanupNativesAsync(root, multi.NativesDirectory);
     FolderAndWorldTests.WriteWorld(root, "Root World", "共享地图", DateTimeOffset.Now);
     var sharedPlan = GameLauncher.Prepare(root, fixture with { Profile = quickProfile }, java.Path, 1024, new("TestPlayer", offline.Uuid, "0", false), "Root World", VersionIsolation.Disabled);
     Check(sharedPlan.StartInfo.WorkingDirectory == root && sharedPlan.Arguments.Contains(root) && sharedPlan.Arguments.Contains("Root World"), "Shared working directory, gameDir and Quick Play all use root saves");

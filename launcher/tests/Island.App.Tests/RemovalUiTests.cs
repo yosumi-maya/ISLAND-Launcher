@@ -65,40 +65,38 @@ internal static class RemovalUiTests
             check(store.Load().GameFolders.Count==1 && GameFolder.SamePath(store.Load().GameDirectory,second) && window.FindName("RootBox") is null,"Saving directory removal switches the active root and updates settings");
             check(File.Exists(Path.Combine(first,"versions","Beta","Beta.json")) && File.Exists(Path.Combine(first,"mods","keep.jar")),"Removing a game directory never deletes its instances or shared files");
             check(((ListBox)window.FindName("InstanceList")).Items.Cast<InstanceCard>().Single().GameDirectory==second,"Library and directory tabs refresh after removal");
-            void DeleteFromMenu()
+            void DeleteFromManagement()
             {
-                var list = (ListBox)window.FindName("InstanceList"); window.UpdateLayout();
-                var selected = list.Items.Cast<InstanceCard>().Single();
-                var container = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(selected);
-                var menu = container.ContextMenu; menu.PlacementTarget = container; menu.IsOpen = true;
-                menu.Items.OfType<MenuItem>().Single(item => item.Header as string == "删除实例").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                if (window.ActiveManagementPage is null) Click((Button)window.FindName("ManageButton"));
+                var page = (InstancePage)window.ActiveManagementPage!;
+                page.SelectSection(5); window.UpdateLayout();
+                Click(Button(window,"删除实例"));
             }
-            Modal<MessageWindow>(DeleteFromMenu,confirmation=>
+            Modal<MessageWindow>(DeleteFromManagement,confirmation=>
             {
                 var text=string.Join("\n",Children<TextBlock>(confirmation).Select(t=>t.Text));
                 check(text.Contains("Second Beta") && text.Contains(Path.Combine(second,"versions","Beta")) && text.Contains("共享根目录"),"Delete confirmation identifies the exact instance path and retained shared data");
                 check(Button(confirmation,"取消").IsDefault && !Button(confirmation,"删除实例").IsDefault,"Destructive confirmation defaults to cancel"); capture(confirmation,"Instance-Delete-Confirmation"); Click(Button(confirmation,"取消"));
             });
-            check(calls==0 && window.IsVisible && Directory.Exists(Path.Combine(second,"versions","Beta")),"Canceling menu deletion leaves the instance intact");
+            check(calls==0 && window.ActiveManagementPage is InstancePage && Directory.Exists(Path.Combine(second,"versions","Beta")),"Canceling deletion keeps the instance and its management page intact");
             foreach(var outcome in new[]{"fail","cancel","noop"})
             {
                 mode=outcome;
-                Modal<MessageWindow>(DeleteFromMenu,confirmation=>
-                {
-                    if(outcome=="cancel") Click(Button(confirmation,"删除实例"));
-                    else Modal<MessageWindow>(()=>Click(Button(confirmation,"删除实例")),error=>error.Close());
-                });
+                Modal<MessageWindow>(DeleteFromManagement,confirmation=>Click(Button(confirmation,"删除实例")));
                 check(Directory.Exists(Path.Combine(second,"versions","Beta")) && store.Load().Instances.Values.Any(p=>p.DisplayName=="Second Beta"),"Failed, canceled or incomplete recycling keeps the instance and preferences: "+outcome);
+                if (outcome != "cancel")
+                    check(((TextBlock)window.FindName("SettingsToastText")).Text.Contains(outcome == "fail" ? "fixture deletion failed" : "实例目录未删除"),
+                        "The danger section reports recycling errors without closing the page");
             }
             var card=((ListBox)window.FindName("InstanceList")).Items.Cast<InstanceCard>().Single();
             var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var running=window.RunOperationAsync(token=>gate.Task.WaitAsync(token),"fixture operation");
             try{window.DeleteInstance(card,window);throw new Exception("Busy deletion accepted");}catch(InvalidOperationException){check(true,"Active launcher operations reject deletion before confirmation");}
             gate.SetResult();await running;
             mode="success";
-            Modal<MessageWindow>(DeleteFromMenu,confirmation=>Click(Button(confirmation,"删除实例")));
+            Modal<MessageWindow>(DeleteFromManagement,confirmation=>Click(Button(confirmation,"删除实例")));
             check(!Directory.Exists(Path.Combine(second,"versions","Beta")) && File.Exists(Path.Combine(recycled,"Beta","saves","own-world.txt")),"Only the selected version and its isolated content reach the injected recycle provider");
             check(File.Exists(Path.Combine(second,"mods","keep.jar")) && File.Exists(Path.Combine(first,"versions","Beta","Beta.json")),"Deleting a shared instance preserves shared mods and same-named versions in other roots");
-            check(((ListBox)window.FindName("InstanceList")).Items.Count==0 && store.Load().Instances.Values.All(p=>p.DisplayName!="Second Beta") && store.Load().Instances.Values.Any(p=>p.DisplayName=="First Beta"),"Deleted instance disappears from the library and only its preferences are cleared");
+            check(window.ActiveManagementPage is null && ((ListBox)window.FindName("InstanceList")).Items.Count==0 && store.Load().Instances.Values.All(p=>p.DisplayName!="Second Beta") && store.Load().Instances.Values.Any(p=>p.DisplayName=="First Beta"),"Deletion returns to the library and clears only the deleted instance's preferences");
         }
         finally{await ((DownloadCenter)window.FindName("DownloadCenterView")).ShutdownAsync();window.Close();}
     }

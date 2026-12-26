@@ -7,8 +7,20 @@ namespace BlockDock.Core;
 
 public enum PackPlatform { All, Modrinth, CurseForge }
 public enum PackSort { Relevance, Downloads, Updated, Newest }
+public sealed record CatalogCategory(string Label, int? CurseForgeId = null, string? ModrinthSlug = null)
+{
+    public bool Supports(PackPlatform platform) => platform switch
+    {
+        PackPlatform.CurseForge => CurseForgeId is > 0,
+        PackPlatform.Modrinth => !string.IsNullOrWhiteSpace(ModrinthSlug),
+        _ => Supports(PackPlatform.CurseForge) || Supports(PackPlatform.Modrinth)
+    };
+}
 public sealed record PackSearchFilter(string Name = "", string GameVersion = "", PackPlatform Platform = PackPlatform.All,
-    LoaderKind? Loader = null, PackSort Sort = PackSort.Relevance);
+    LoaderKind? Loader = null, PackSort Sort = PackSort.Relevance)
+{
+    public CatalogCategory? Category { get; init; }
+}
 public sealed record CatalogProject(string Id, string Title, string Description, PackPlatform Platform, double Downloads,
     DateTimeOffset Updated, DateTimeOffset Created, IReadOnlyList<string> Versions, IReadOnlyList<string> Loaders, string Website)
 {
@@ -42,6 +54,8 @@ public sealed class ModpackCatalog(AppSettings settings, DownloadClient network,
         var platforms = filter.Platform == PackPlatform.All ? new[] { PackPlatform.Modrinth, PackPlatform.CurseForge } : [filter.Platform];
         var results = await Task.WhenAll(platforms.Select(async platform =>
         {
+            if (filter.Category is { } category && !category.Supports(platform))
+                return new PlatformPage([], 0, false, filter.Platform == PackPlatform.All ? null : $"{platform} 不支持「{category.Label}」分类。");
             try
             {
                 if (platform == PackPlatform.CurseForge)
@@ -53,6 +67,9 @@ public sealed class ModpackCatalog(AppSettings settings, DownloadClient network,
                         var data = (await network.GetJsonAsync($"https://api.curseforge.com/v1/mods/{projectId}", token, settings.CurseForgeApiKey)).Object("data");
                         if ((int)Number(data, "classId") != curseForgeClassId || Number(data, "gameId") != 432)
                             return new PlatformPage([], 0, false, "此项目 ID 不属于当前 Minecraft 资源分类。");
+                        if (filter.Category?.CurseForgeId is { } categoryId && !data.Array("categories").Any(entry =>
+                            Number(entry, "id") == categoryId || Number(entry, "parentCategoryId") == categoryId))
+                            return new PlatformPage([], 0, false, "此项目 ID 不属于所选类型。");
                         return new PlatformPage([ParseCurseForgeProject(data)], 1, false);
                     }
                     if (filter.Loader.HasValue && string.IsNullOrWhiteSpace(filter.GameVersion))
@@ -97,6 +114,11 @@ public sealed class ModpackCatalog(AppSettings settings, DownloadClient network,
         var facets = new List<string[]> { new[] { "project_type:modpack" } };
         if (!string.IsNullOrWhiteSpace(filter.GameVersion)) facets.Add(["versions:" + filter.GameVersion.Trim()]);
         if (filter.Loader.HasValue) facets.Add(["categories:" + LoaderSlug(filter.Loader.Value)]);
+        if (filter.Category is { } category)
+        {
+            if (!category.Supports(PackPlatform.Modrinth)) throw new ArgumentException("Modrinth 不支持所选类型。", nameof(filter));
+            facets.Add(["categories:" + category.ModrinthSlug]);
+        }
         return Query("https://api.modrinth.com/v2/search", new()
         {
             ["query"] = filter.Name.Trim(), ["facets"] = JsonSerializer.Serialize(facets), ["limit"] = PageSize.ToString(CultureInfo.InvariantCulture),
@@ -117,6 +139,11 @@ public sealed class ModpackCatalog(AppSettings settings, DownloadClient network,
         };
         if (!string.IsNullOrWhiteSpace(filter.GameVersion)) parameters["gameVersion"] = filter.GameVersion.Trim();
         if (filter.Loader.HasValue) parameters["modLoaderType"] = CurseForgeLoader(filter.Loader.Value).ToString(CultureInfo.InvariantCulture);
+        if (filter.Category is { } category)
+        {
+            if (category.CurseForgeId is not > 0) throw new ArgumentException("CurseForge 不支持所选类型。", nameof(filter));
+            parameters["categoryId"] = category.CurseForgeId.Value.ToString(CultureInfo.InvariantCulture);
+        }
         return Query("https://api.curseforge.com/v1/mods/search", parameters);
     }
 
@@ -199,7 +226,8 @@ public sealed class ModpackCatalog(AppSettings settings, DownloadClient network,
             if (now - lastReport < 160) return;
             lastReport = now;
             var completed = size is > 0 ? (int)Math.Clamp(1000d * position / size.Value, 0, 1000) : 0;
-            progress.Report(new("下载整合包文件", version.Name, completed, size is > 0 ? 1000 : 0, network.Bytes, network.Speed));
+            progress.Report(new("下载整合包文件", version.Name, completed, size is > 0 ? 1000 : 0, network.Bytes, network.Speed)
+                { TotalBytes = size, CompletedBytes = position });
         });
         return path;
     }

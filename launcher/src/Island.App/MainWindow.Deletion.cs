@@ -26,7 +26,7 @@ public partial class MainWindow
         state.ForgetInstance(card.GameDirectory, card.Id);
         try { store.Save(state); }
         catch (Exception ex) { MessageWindow.Inform(owner, "实例目录已删除，但记录保存失败：" + ex.Message); }
-        ReloadLibrary(); StatusLabel.Text = "●  已删除实例：" + card.DisplayName;
+        ReloadLibrary();
         return true;
     }
 }

@@ -30,7 +30,8 @@ internal static class CurseForgeTests
         JsonObject Project(int id) => new()
         {
             ["id"] = id, ["gameId"] = 432, ["classId"] = 6, ["name"] = "Fixture " + id, ["slug"] = "fixture-" + id,
-            ["allowModDistribution"] = true, ["latestFilesIndexes"] = new JsonArray(), ["links"] = new JsonObject()
+            ["allowModDistribution"] = true, ["latestFilesIndexes"] = new JsonArray(), ["links"] = new JsonObject(),
+            ["categories"] = new JsonArray(new JsonObject { ["id"] = 4843, ["parentCategoryId"] = 412 })
         };
         JsonObject ReleaseFile(int project) => new()
         {
@@ -80,15 +81,20 @@ internal static class CurseForgeTests
             && forgeUrl.Contains("modLoaderType=1", StringComparison.Ordinal)
             && !forgeUrl.Contains("categoryId=", StringComparison.Ordinal),
             "A Forge version filter retains the correct class and omits an unselected category");
-        var page = await source.SearchAsync(settings, filter, 499, default);
+        var page = await source.SearchAsync(settings, filter with { Category = new("科技", 412, "technology") }, 499, default);
         check(page.Page == 499 && !page.HasNext && requests.Last().Query.Contains("index=9980")
-            && requests.Last().Query.Contains("pageSize=20") && requests.Last().Query.Contains("classId=6"),
-            "CurseForge search uses 20-item pages and stops at the 10000-result boundary");
+            && requests.Last().Query.Contains("pageSize=20") && requests.Last().Query.Contains("classId=6") && requests.Last().Query.Contains("categoryId=412")
+            && requests.Last().Query.Contains("gameVersion=1.20.1") && requests.Last().Query.Contains("modLoaderType=1"),
+            "CurseForge keeps category, version and loader on paginated mod requests");
+        var packUrl = ModpackCatalog.BuildCurseForgeSearchUrl(new(Platform: PackPlatform.CurseForge) { Category = new("任务", 4478, "quests") }, 0);
+        check(packUrl.Contains("classId=4471") && packUrl.Contains("categoryId=4478"), "CurseForge uses the modpack category identifier within the modpack class");
         blocked = true;
         var denied = await source.SearchAsync(settings, filter, 0, default);
         check(denied.Notices.Single().Contains("403") && searches == 2, "A forbidden search is reported without automatic retries");
-        var direct = await source.SearchAsync(settings, filter with { Query = "1" }, 0, default);
-        check(direct.Projects.Single().Id == "1" && searches == 2, "A project ID remains usable when keyword search is forbidden");
+        var direct = await source.SearchAsync(settings, filter with { Query = "1", Category = new("科技", 412, "technology") }, 0, default);
+        var unrelated = await source.SearchAsync(settings, filter with { Query = "1", Category = new("魔法", 419, "magic") }, 0, default);
+        check(direct.Projects.Single().Id == "1" && unrelated.Projects.Count == 0 && searches == 2,
+            "CurseForge project ID lookup checks the selected category, including parent categories");
         var project = direct.Projects.Single();
         var versions = await source.GetVersionsAsync(settings, project, filter, default);
         var version = versions.Single();

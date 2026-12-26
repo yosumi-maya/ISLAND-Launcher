@@ -3,10 +3,10 @@
   <Style x:Key="VersionChip" TargetType="RadioButton">
    <Setter Property="Padding" Value="12,6"/><Setter Property="Margin" Value="0,2,5,2"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-    <Border x:Name="Chip" CornerRadius="15" Padding="{TemplateBinding Padding}" Background="Transparent"><ContentPresenter/></Border>
+    <Border x:Name="Chip" CornerRadius="15" Padding="{TemplateBinding Padding}" local:ControlMotion.Fill="Transparent"><ContentPresenter/></Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger>
-     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chip" Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource OnAccent}"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentSoft}"/></Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chip" Property="local:ControlMotion.Fill" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource OnAccent}"/></Trigger>
 
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
@@ -14,15 +14,15 @@
   <Style x:Key="GroupToggle" TargetType="ToggleButton">
    <Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
-    <Border x:Name="Header" Background="Transparent" CornerRadius="8" Padding="14,11">
+    <Border x:Name="Header" local:ControlMotion.Fill="Transparent" CornerRadius="8" Padding="14,11">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/></Grid.ColumnDefinitions>
       <ContentPresenter VerticalAlignment="Center"/>
       <Path Grid.Column="1" x:Name="Arrow" Data="M1,1 L5,5 9,1" Width="10" Height="6" Stroke="{DynamicResource Muted}" StrokeThickness="1.5" VerticalAlignment="Center" HorizontalAlignment="Right" RenderTransformOrigin="0.5,0.5"><Path.RenderTransform><RotateTransform/></Path.RenderTransform></Path>
      </Grid>
     </Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="180"/></Setter.Value></Setter></Trigger>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="Background" Value="{DynamicResource AccentHover}"/></Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="local:ControlMotion.Angle" Value="180"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="local:ControlMotion.Fill" Value="{DynamicResource AccentHover}"/></Trigger>
 
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
@@ -33,7 +33,7 @@
     <local:MaterialBorder Area="Panels" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="9" Margin="0,0,6,10">
      <StackPanel>
       <ToggleButton Style="{StaticResource GroupToggle}" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" Content="{TemplateBinding Header}"/>
-      <ContentPresenter x:Name="GroupContent" Visibility="Collapsed" Margin="6,0,0,0"/>
+      <ContentPresenter x:Name="GroupContent" local:ControlMotion.Reveal="True" Visibility="Collapsed" Margin="6,0,0,0"/>
      </StackPanel>
     </local:MaterialBorder>
     <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="GroupContent" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers>

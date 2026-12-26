@@ -12,6 +12,8 @@ public sealed class AppearancePreview : Grid
     private readonly Func<SurfaceArea, bool> select;
     private readonly Canvas canvas = new() { Width = 920, Height = 370 };
     private readonly SkinPreview3D doll = new() { Width = 100, Height = 84, IsHitTestVisible = false, FollowPointer = false };
+    private static readonly DrawingBrush LightBackdrop = CheckerboardBackground(Color.FromRgb(248, 250, 249), Color.FromRgb(235, 240, 237));
+    private static readonly DrawingBrush DarkBackdrop = CheckerboardBackground(Color.FromRgb(24, 38, 42), Color.FromRgb(34, 51, 55));
     public AppearanceRenderContext RenderContext { get; } = new();
     public SurfaceArea SelectedArea { get; private set; }
     public static string AreaName(SurfaceArea area) => area switch
@@ -26,7 +28,7 @@ public sealed class AppearancePreview : Grid
         Resources = RenderContext.ThemeResources;
         SetValue(MaterialBorder.RenderContextProperty, RenderContext);
         canvas.Clip = new RectangleGeometry(new Rect(0, 0, 920, 370), 8, 8);
-        Background = CheckerboardBackground();
+        Background = LightBackdrop;
         var root = Surface(SurfaceArea.Window, "WindowBackground", 0, 0, 920, 370); root.IsPreviewRoot = true; root.CornerRadius = new CornerRadius(8);
         var scene = new Canvas { Width = 920, Height = 370 }; root.Child = scene; canvas.Children.Add(root);
         var content = Surface(SurfaceArea.Content, "ContentBackground", 177, 14, 729, 342); scene.Children.Add(content);
@@ -105,6 +107,7 @@ public sealed class AppearancePreview : Grid
     public void Update(LauncherAppearance options, string themeColor)
     {
         RenderContext.Apply(options, themeColor);
+        Background = options.DarkTheme ? DarkBackdrop : LightBackdrop;
         canvas.Opacity = options.WindowOpacity;
         doll.Visibility = options.HideSidebarDoll ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -115,21 +118,24 @@ public sealed class AppearancePreview : Grid
         SelectedArea = area;
         foreach (var button in regions)
         {
-            button.BorderThickness = new Thickness(0);
-            button.SetResourceReference(Control.BorderBrushProperty, "Focus");
-            button.ToolTip = AreaName((SurfaceArea)button.Tag) + ((SurfaceArea)button.Tag == area ? " · 正在编辑" : " · 点击编辑");
+            var selected = (SurfaceArea)button.Tag == area;
+            button.BorderThickness = new Thickness(selected ? 2 : 0);
+            button.SetResourceReference(Control.BorderBrushProperty, "AccentInk");
+            button.ToolTip = AreaName((SurfaceArea)button.Tag) + (selected ? " · 正在编辑" : " · 点击编辑");
+            System.Windows.Automation.AutomationProperties.SetItemStatus(button, selected ? "正在编辑" : "");
         }
     }
-    private static DrawingBrush CheckerboardBackground()
+    private static DrawingBrush CheckerboardBackground(Color first, Color second)
     {
-        const double square = 12;
-        var gray = new SolidColorBrush(Color.FromRgb(230, 230, 230));
+        const double square = 10;
+        var tone = new SolidColorBrush(first);
+        var alternate = new SolidColorBrush(second);
         var drawing = new DrawingGroup();
         using (var context = drawing.Open())
         {
-            context.DrawRectangle(Brushes.White, null, new Rect(0, 0, square * 2, square * 2));
-            context.DrawRectangle(gray, null, new Rect(0, 0, square, square));
-            context.DrawRectangle(gray, null, new Rect(square, square, square, square));
+            context.DrawRectangle(tone, null, new Rect(0, 0, square * 2, square * 2));
+            context.DrawRectangle(alternate, null, new Rect(0, 0, square, square));
+            context.DrawRectangle(alternate, null, new Rect(square, square, square, square));
         }
         var brush = new DrawingBrush(drawing)
         {
@@ -145,7 +151,7 @@ public sealed class AppearancePreview : Grid
         border.SetValue(Border.BackgroundProperty, Brushes.Transparent); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
         border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding(nameof(Button.BorderBrush)) { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         border.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding(nameof(Button.BorderThickness)) { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
-        var button = new Button { Name = "Preview" + area, Tag = area, Width = width, Height = height, Padding = new Thickness(0), Background = Brushes.Transparent,
+        var button = new Button { Name = "Preview" + area, Tag = area, Width = width, Height = height, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0),
             Cursor = Cursors.Hand, Template = new ControlTemplate(typeof(Button)) { VisualTree = border } };
         System.Windows.Automation.AutomationProperties.SetName(button, "预览：" + AreaName(area));
         button.Click += (_, _) => { if (select(area)) Highlight(area); };

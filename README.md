@@ -1,12 +1,18 @@
 # ISLAND 岛屿启动器
 
-完全免费的 Windows Minecraft Java 版启动器，使用 .NET 8 / WPF。当前版本 **1.2.0 正式版**。
+完全免费的 Windows Minecraft Java 版启动器，使用 .NET 8 / WPF。当前版本 **1.3.0 正式版**。
 
-[下载正式版](https://github.com/yosumi-maya/ISLAND-Launcher/releases/tag/v1.2.0) · [问题反馈](https://github.com/yosumi-maya/ISLAND-Launcher/issues)
+[下载正式版](https://github.com/yosumi-maya/ISLAND-Launcher/releases/tag/v1.3.0) · [问题反馈](https://github.com/yosumi-maya/ISLAND-Launcher/issues)
 
 ## 下载
 
 在 Releases 下载 **岛屿启动器.exe** 后直接运行。支持 Windows x64，无需另装 .NET。游戏所需 Java 可由启动器自动下载。
+
+## 1.3.0 更新
+
+- 新增存档与键位备份、启动异常分析和游戏运行时的窗口与托盘选项。
+- 重复打开时可取消或启动临时配色的副本。副本与原窗口共用账号、实例和设置。
+- 优化实例管理、内存清理提示、界面过渡与模组下载体验。
 
 ## 功能
 

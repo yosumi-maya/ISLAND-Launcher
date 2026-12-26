@@ -13,20 +13,72 @@ public partial class DownloadCenter
     private Func<string?> preferredTarget = () => null;
     private ContentKind? contentKind;
     private ContentFilter? appliedContentFilter;
-    private bool updatingContent;
+    private bool updatingContent, updatingCatalogCategory;
     private string catalogPage = "Packs";
+    private string? lastLibraryTarget;
+    private string? defaultsFor;
     private sealed record CatalogSourceChoice(string Label, PackPlatform Platform);
     private PackPlatform CatalogPlatform => CatalogSourceBox.SelectedValue is PackPlatform platform ? platform : PackPlatform.All;
     private string CatalogSourceLabel => CatalogPlatform == PackPlatform.All ? "全部来源" : CatalogPlatform.ToString();
     private void CatalogSourceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!initialized || PacksPage.Visibility != Visibility.Visible) return;
-        ResetSearch(sender, new RoutedEventArgs());
+        PopulateCatalogCategories(preserveCurrent: true);
+        ClearCatalogResults();
         CatalogEmptyHint.Text = CatalogPlatform == PackPlatform.CurseForge
             ? "输入名称或项目数字 ID。搜索权限受限时，可使用项目 ID 读取详情。"
             : "输入名称搜索，或保留全部版本，先浏览热门内容。";
         _ = SearchAsync(0);
     }
+    private CatalogCategory? SelectedCatalogCategory => CatalogCategoryBox.SelectedIndex > 0 ? CatalogCategoryBox.SelectedItem as CatalogCategory : null;
+
+    private void PopulateCatalogCategories(bool preserveCurrent = false)
+    {
+        var previous = preserveCurrent ? SelectedCatalogCategory : null;
+        IReadOnlyList<CatalogCategory> categories = contentKind switch
+        {
+            ContentKind.Mod => CatalogCategories.Mods,
+            null => CatalogCategories.Packs,
+            _ => []
+        };
+        var choices = categories.Where(category => category.Supports(CatalogPlatform)).Prepend(CatalogCategories.All).ToArray();
+        updatingCatalogCategory = true;
+        try
+        {
+            CatalogCategoryPanel.Visibility = categories.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            CatalogCategoryBox.ItemsSource = choices;
+            CatalogCategoryBox.SelectedItem = choices.FirstOrDefault(category => category == previous) ?? CatalogCategories.All;
+            UpdateCatalogCategoryHint();
+        }
+        finally { updatingCatalogCategory = false; }
+    }
+
+    private void ResetCatalogCategory()
+    {
+        updatingCatalogCategory = true;
+        try { CatalogCategoryBox.SelectedIndex = 0; UpdateCatalogCategoryHint(); }
+        finally { updatingCatalogCategory = false; }
+    }
+
+    private void UpdateCatalogCategoryHint()
+    {
+        CatalogCategoryBox.ToolTip = CatalogPlatform == PackPlatform.All && SelectedCatalogCategory is { } category
+            ? (category.Supports(PackPlatform.CurseForge), category.Supports(PackPlatform.Modrinth)) switch
+            {
+                (true, false) => "此类型由 CurseForge 提供",
+                (false, true) => "此类型由 Modrinth 提供",
+                _ => "按项目类型筛选"
+            }
+            : "按项目类型筛选";
+    }
+
+    private async void CatalogCategoryChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initialized || updatingCatalogCategory || PacksPage.Visibility != Visibility.Visible) return;
+        UpdateCatalogCategoryHint();
+        await SearchAsync(0);
+    }
+
     private string CatalogLabel => contentKind == ContentKind.Mod ? "模组" : contentKind is { } kind ? ContentDownloads.Label(kind) : "整合包";
     private void SelectCatalog(string page)
     {
@@ -40,6 +92,7 @@ public partial class DownloadCenter
         PackQueryPlaceholder.Text = "输入" + CatalogLabel + "名称，或直接浏览全部…";
         if (changed)
         {
+            defaultsFor = null;
             PackLoader.ItemsSource = contentKind switch
             {
                 ContentKind.Mod => new[] { "全部加载器", "Forge", "Fabric", "NeoForge", "Quilt" },
@@ -48,7 +101,9 @@ public partial class DownloadCenter
                 _ => new[] { "全部加载器", "Forge", "Fabric", "NeoForge" }
             };
             PackLoader.SelectedIndex = 0; PackLoader.IsEnabled = contentKind != ContentKind.ResourcePack;
+            PackLoader.MinWidth = contentKind == ContentKind.Shader ? 148 : 0;
             CatalogLoaderLabel.Text = contentKind == ContentKind.Shader ? "光影格式" : "加载器";
+            PopulateCatalogCategories();
             ResetSearch(this, new RoutedEventArgs());
         }
         if (contentKind is not null) RefreshContentTargets();
@@ -56,12 +111,15 @@ public partial class DownloadCenter
     }
     private void RefreshContentTargets()
     {
-        var previous = (ContentTargetBox.SelectedItem as ContentTarget)?.Key ?? preferredTarget();
+        var preferred = preferredTarget();
+        var previous = (ContentTargetBox.SelectedItem as ContentTarget)?.Key;
+        if (preferred != lastLibraryTarget || previous is null) previous = preferred;
+        lastLibraryTarget = preferred;
         var available = targets();
         updatingContent = true;
         try { ContentTargetBox.ItemsSource = available; ContentTargetBox.SelectedItem = available.FirstOrDefault(target => target.Key == previous) ?? available.FirstOrDefault(); }
         finally { updatingContent = false; }
-        ApplyContentTarget();
+        if (ApplyContentTarget()) ClearCatalogResults();
     }
     private void ContentTargetChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -70,17 +128,39 @@ public partial class DownloadCenter
         PackResults.ItemsSource = null; PackEmpty.Visibility = Visibility.Visible; PackEmpty.Text = "已切换目标实例，请重新搜索。";
         hasNext = false; pageIndex = 0; SetSearchBusy(false);
         ApplyContentTarget();
+        _ = SearchAsync(0);
     }
-    private void ApplyContentTarget()
+    private bool ApplyContentTarget()
     {
         if (ContentTargetBox.SelectedItem is not ContentTarget target)
         {
-            ContentTargetBox.ToolTip = "还没有已安装的实例，请先创建或导入实例。"; return;
+            ContentTargetBox.ToolTip = "还没有已安装的实例，请先创建或导入实例。"; return false;
         }
         ContentTargetBox.ToolTip = target.RuntimeDirectory;
+        if (contentKind != ContentKind.Mod || defaultsFor == target.Key) return false;
+        defaultsFor = target.Key;
+        var loader = PackLoader.Items.OfType<string>().FirstOrDefault(label => label.Equals(target.ModLoader, StringComparison.OrdinalIgnoreCase));
+        PackLoader.SelectedItem = loader ?? PackLoader.Items[0];
+        PackGameVersion.Text = target.Minecraft == "未知版本" ? VersionFilter.All : VersionFilter.Display(target.Minecraft);
+        return true;
     }
+    internal void FindDependency(string key, string dependency)
+    {
+        ModsTab.IsChecked = true;
+        RefreshContentTargets();
+        var target = ContentTargetBox.Items.Cast<ContentTarget>().FirstOrDefault(item => item.Key == key);
+        if (target is null) { SetCatalogStatus("原实例已移除，请重新选择安装目标。"); return; }
+        ResetSearch(this, new RoutedEventArgs());
+        ContentTargetBox.SelectedItem = target;
+        defaultsFor = null;
+        ApplyContentTarget();
+        PackQuery.Text = dependency;
+        _ = SearchAsync(0);
+    }
+
     private ContentFilter ReadContentFilter() => new(contentKind ?? ContentKind.Mod, PackQuery.Text.Trim(), VersionFilter.Value(PackGameVersion.Text),
-        PackLoader.SelectedIndex > 0 ? (PackLoader.SelectedItem as string ?? "").ToLowerInvariant() : "", (PackSort)PackSortBox.SelectedIndex) { Platform = CatalogPlatform };
+        PackLoader.SelectedIndex > 0 ? (PackLoader.SelectedItem as string ?? "").ToLowerInvariant() : "", (PackSort)PackSortBox.SelectedIndex)
+        { Platform = CatalogPlatform, Category = SelectedCatalogCategory };
     private void OpenContent(CatalogProject project)
     {
         if (ContentTargetBox.SelectedItem is not ContentTarget target) { SetCatalogStatus("请先创建或导入实例，再选择安装目标。"); return; }

@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 
 namespace Island.Core;
 
-public sealed record ModMetadata(string Id, string Name, string Version, string Description, byte[]? Icon, string Homepage = "");
+public sealed record ModMetadata(string Id, string Name, string Version, string Description, byte[]? Icon, string Homepage = "")
+{
+    public string LocalName { get; init; } = "";
+}
 
 public static class ModMetadataReader
 {
@@ -78,6 +81,24 @@ public static class ModMetadataReader
                     var description = Regex.Match(section.Groups[1].Value, "(?ms)^\\s*description[ \t]*=[ \t]*(?:'''(.*?)'''|\"\"\"(.*?)\"\"\")");
                     var summary = description.Success ? description.Groups[1].Value + description.Groups[2].Value : Field("description");
                     found.Add(new(Field("modId"), Field("displayName"), version, summary, Icon(Field("logoFile")), Field("displayURL")));
+                }
+            }
+            if (includeIcons)
+            {
+                for (var i = 0; i < found.Count; i++)
+                {
+                    var id = found[i].Id;
+                    if (id.Length == 0) continue;
+                    var locale = Read($"assets/{id}/lang/zh_cn.json");
+                    if (locale.Length == 0) continue;
+                    try
+                    {
+                        var data = JsonNode.Parse(locale);
+                        var local = new[] { $"modmenu.nameTranslation.{id}", $"mod.{id}.name", $"{id}.name", $"itemGroup.{id}" }
+                            .Select(key => Value(data, key)).FirstOrDefault(text => text.Length > 0);
+                        if (local is not null) found[i] = found[i] with { LocalName = local };
+                    }
+                    catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { }
                 }
             }
         }

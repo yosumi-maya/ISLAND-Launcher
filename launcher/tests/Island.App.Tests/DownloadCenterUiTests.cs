@@ -32,6 +32,12 @@ internal static class DownloadCenterUiTests
     {
         public int GameRequests;
         public Exception? GameError;
+        public IReadOnlyList<GameVersion> GameList =
+        [
+            Game("1.20.1", "release"), Game("26.4-pre-1", "snapshot"), Game("fixture-snapshot", "snapshot"),
+            Game("26w14a", "snapshot"), Game("24w14potato", "snapshot"), Game("fixture-experiment", "experiment"),
+            Game("b1.7.3", "old_beta"), Game("a1.2.6", "old_alpha")
+        ];
         public int SearchRequests;
         public int LastPage;
         public PackSearchFilter? LastFilter;
@@ -41,8 +47,12 @@ internal static class DownloadCenterUiTests
         public readonly List<string> Runs = [];
         public TaskCompletionSource Gate(string name)
         { if (!Gates.TryGetValue(name, out var gate)) Gates[name] = gate = new(TaskCreationOptions.RunContinuationsAsynchronously); return gate; }
+        private static GameVersion Game(string id, string type) => new(id, type, "https://fixture.invalid/version", null, DateTimeOffset.Now);
         public Task<IReadOnlyList<GameVersion>> GetGamesAsync(AppSettings settings, CancellationToken token)
-        { GameRequests++; if (GameError is not null) return Task.FromException<IReadOnlyList<GameVersion>>(GameError); return Task.FromResult<IReadOnlyList<GameVersion>>([new("1.20.1", "release", "https://fixture.invalid/version", null, DateTimeOffset.Now), new("fixture-snapshot", "snapshot", "https://fixture.invalid/snapshot", null, DateTimeOffset.Now)]); }
+        {
+            GameRequests++;
+            return GameError is { } error ? Task.FromException<IReadOnlyList<GameVersion>>(error) : Task.FromResult(GameList);
+        }
         public Task<IReadOnlyList<LoaderVersion>> GetLoadersAsync(AppSettings settings, LoaderKind loader, string version, CancellationToken token)
             => Task.FromResult<IReadOnlyList<LoaderVersion>>([new("fixture-loader", "fixture-loader")]);
         public Task<CatalogSearchPage> SearchAsync(AppSettings settings, PackSearchFilter filter, int page, CancellationToken token)
@@ -71,7 +81,7 @@ internal static class DownloadCenterUiTests
         public Task<PackInfo> InspectAsync(string file, CancellationToken token) => Inspect?.Invoke(file, token) ?? throw new NotSupportedException();
         public async Task<string> InstallAsync(AppSettings settings, InstallRequest request, PackInfo? pack, IProgress<InstallProgress> progress, CancellationToken token)
         {
-            Runs.Add(request.InstanceName); progress.Report(new("Fixture download", "Owned local data", 3, 10, 1024, 512));
+            Runs.Add(request.InstanceName); progress.Report(new("Fixture download", "Owned local data", 3, 10, 1024, 512) { TotalBytes = 4096, CompletedBytes = 1024 });
             await Gate(request.InstanceName).Task.WaitAsync(token);
             var directory = Path.Combine(settings.GameDirectory, "versions", request.InstanceName); Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, request.InstanceName + ".json"), new JsonObject { ["id"] = request.InstanceName, ["mainClass"] = "Fixture", ["type"] = "release" }.ToJsonString());
@@ -97,7 +107,7 @@ internal static class DownloadCenterUiTests
             while (Children<PackArtwork>(list).SelectMany(Children<Image>).Any(image => image.Source is null) && DateTime.UtcNow < until) await Task.Delay(100);
             check(Children<PackArtwork>(list).SelectMany(Children<Image>).Any(image => image.Source is not null), "Live HTTPS pack icons decode and display in native WPF rows");
             check(list.Items.Cast<PackSearchCard>().Any(card => card.Tags.Count > 0), "Real Modrinth categories reach compact result cards");
-            foreach (var themeName in new[] { "森林绿", "玫瑰红", "海岛夜色" })
+            foreach (var themeName in new[] { "草绿", "纯红", "青蓝" })
             {
                 var choice = Find<WrapPanel>(window, "ThemePresetButtons").Children.OfType<Button>()
                     .Single(button => ((StackPanel)button.Content).Children.OfType<TextBlock>().Single().Text == themeName);
@@ -138,14 +148,41 @@ internal static class DownloadCenterUiTests
             check(service.GameRequests == 2 && Find<ComboBox>(center, "GameVersions").Items.Count == 1
                 && Find<Button>(center, "InstallGameButton").IsEnabled, "Manual refresh failure keeps the existing versions available to install");
             service.GameError = null;
-            Find<CheckBox>(center, "ShowSnapshots").IsChecked = true;
-            check(Find<ComboBox>(center, "GameVersions").Items.Count == 2, "Game downloads can include snapshots and historical versions");
-            Find<CheckBox>(center, "ShowSnapshots").IsChecked = false;
+            var typeBox = Find<ComboBox>(center, "GameVersionType");
+            var gameBox = Find<ComboBox>(center, "GameVersions");
+            var nameBox = Find<TextBox>(center, "NewInstanceName");
+            IEnumerable<string> VersionIds() => gameBox.Items.OfType<GameVersion>().Select(game => game.Id);
+            check(typeBox.SelectedIndex == 0 && typeBox.Items.Count == 4 && gameBox.IsEditable
+                && VersionIds().SequenceEqual(new[] { "1.20.1" }), "The two selectors default to releases and preserve version type-ahead");
+            typeBox.SelectedIndex = 1;
+            check(VersionIds().SequenceEqual(new[] { "26.4-pre-1", "fixture-snapshot" }) && nameBox.Text == "26.4-pre-1-我的世界",
+                "Snapshot selection includes prereleases and updates the default instance name");
+            gameBox.SelectedIndex = 1;
+            typeBox.SelectedIndex = 3;
+            check(VersionIds().SequenceEqual(new[] { "b1.7.3", "a1.2.6" }), "Historical versions include Alpha and Beta only");
+            typeBox.SelectedIndex = 2;
+            check(VersionIds().SequenceEqual(new[] { "26w14a", "24w14potato", "fixture-experiment" }), "Special versions include named event builds and other manifest types");
+            typeBox.SelectedIndex = 1;
+            check(gameBox.SelectedItem is GameVersion { Id: "fixture-snapshot" }, "Returning to a category restores its previous version");
+            await center.LoadGamesAsync(refresh: true);
+            check(gameBox.SelectedItem is GameVersion { Id: "fixture-snapshot" }, "Refreshing preserves an available selection");
+            var games = service.GameList;
+            service.GameList = games.Where(game => game.Type is not ("old_alpha" or "old_beta")).ToArray();
+            typeBox.SelectedIndex = 3;
+            await center.LoadGamesAsync(refresh: true);
+            check(!gameBox.IsEnabled && !Find<Button>(center, "InstallGameButton").IsEnabled
+                && Find<TextBlock>(center, "GameStatus").Text.Contains("该类型暂无可用版本"), "An empty category prevents stale installs and provides recovery guidance");
+            service.GameList = games;
+            typeBox.SelectedIndex = 0;
+            await center.LoadGamesAsync(refresh: true);
             foreach (var size in new[] { (1240d, 830d), (1020d, 700d) })
             {
                 window.Width = size.Item1; window.Height = size.Item2; window.UpdateLayout();
+                await Task.Delay(280);
                 var install = Find<Button>(center, "InstallGameButton"); install.BringIntoView(); window.UpdateLayout();
                 check(install.ActualWidth > 100 && install.TransformToAncestor(window).TransformBounds(new Rect(install.RenderSize)).Right < window.ActualWidth, "Game download controls stay within the launcher at " + (int)size.Item1);
+                check(typeBox.ActualWidth < gameBox.ActualWidth && typeBox.TranslatePoint(new Point(), window).Y == gameBox.TranslatePoint(new Point(), window).Y,
+                    "Version type and exact version are aligned side by side at " + (int)size.Item1);
                 capture(window, "Downloads-Games-" + (int)size.Item1);
             }
             window.Width = 1240; window.Height = 830;
@@ -168,6 +205,13 @@ internal static class DownloadCenterUiTests
             await center.SearchAsync(0); window.UpdateLayout();
             check(service.LastFilter is { Name: "Fresh pack", GameVersion: "1.20.1", Platform: PackPlatform.All, Loader: LoaderKind.Fabric, Sort: PackSort.Downloads }
                 && Find<ListBox>(center, "PackResults").Items.Count == 2, "Pack search applies the displayed name, version, loader and ordering without querying CurseForge");
+            var categoryBox = Find<ComboBox>(center, "CatalogCategoryBox");
+            check(categoryBox.IsVisible && categoryBox.SelectedItem is CatalogCategory { Label: "全部类型" }, "The pack catalog offers a visible All Types default");
+            categoryBox.SelectedItem = categoryBox.Items.OfType<CatalogCategory>().Single(category => category.ModrinthSlug == "quests");
+            await Wait(() => service.LastFilter?.Category?.CurseForgeId == 4478);
+            window.UpdateLayout();
+            check(service.LastPage == 0 && service.LastFilter is { Name: "Fresh pack", GameVersion: "1.20.1", Loader: LoaderKind.Fabric, Sort: PackSort.Downloads },
+                "Selecting a pack category immediately searches from page one and keeps other filters");
             var packList = Find<ListBox>(center, "PackResults");
             var firstCard = (PackSearchCard)packList.Items[0];
             check(firstCard.Tags.SequenceEqual(new[] { "多人", "轻量", "性能优化" }) && firstCard.Downloads == "1935.7 万" && firstCard.Updated == "4 天前", "Compact pack rows show translated category tags, download counts and relative update dates");
@@ -188,7 +232,7 @@ internal static class DownloadCenterUiTests
             Find<RadioButton>(window, "NavLibrary").IsChecked = true;
             Find<RadioButton>(window, "NavDownloads").IsChecked = true;
             await Wait(() => service.SearchRequests == beforeReturn + 1 && Find<Button>(center, "SearchButton").IsEnabled);
-            check(service.LastFilter is { Name: "Fresh pack", GameVersion: "1.20.1", Loader: LoaderKind.Fabric }
+            check(service.LastFilter is { Name: "Fresh pack", GameVersion: "1.20.1", Loader: LoaderKind.Fabric, Category.CurseForgeId: 4478 }
                 && (packList.SelectedItem as PackSearchCard)?.Project.Id == "second-fixture", "Returning to downloads refreshes the catalog while retaining filters and the selected project");
             var retained = packList.ItemsSource; var retainedSelection = packList.SelectedItem;
             var canceledGate = service.SearchGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -360,8 +404,9 @@ internal static class DownloadCenterUiTests
             var second = center.Enqueue(new("1.20.1", "Queued B"), state.DownloadSettings()); await Wait(() => first.State == DownloadTaskState.Running); window.UpdateLayout();
             await Wait(() => service.Runs.Contains("Queued A"));
             center.Queue.FlushProgress(); window.UpdateLayout();
-            check(second.State == DownloadTaskState.Queued && !Find<Button>(window, "LaunchButton").IsEnabled, "Multiple installs queue sequentially and block conflicting game launch preparation");
+            check(second.State == DownloadTaskState.Queued && Find<Button>(window, "LaunchButton").IsEnabled, "Independent instance launches remain available while installs queue sequentially");
             check(first.Percent == 30 && first.Stage == "Fixture download" && Children<ProgressBar>(center).Any(bar => bar.Value == 30), "Task cards show the actual throttled progress through read-only bindings");
+            check(first.Numbers.Contains("512 B/s") && first.Numbers.Contains("4 KB") && first.Numbers.Contains("00:00:06") && first.Numbers.Contains("磁盘可用"), "Task progress shows total, remaining time and target disk space");
             capture(window, "Downloads-Tasks-1240");
             Find<ItemsControl>(window, "FolderTabs").Items.Cast<RadioButton>().Single(tab => tab.ToolTip as string == secondRoot).IsChecked = true; Find<ComboBox>(window, "SourceBox").SelectedValue = DownloadSource.Official;
             Find<ComboBox>(window, "DownloadParallelBox").SelectedItem = 16;
